@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# vsmp-add — turn a video file into a VSMP film and upload it to R2.
+#
+#   vsmp-add [--out DIR] VIDEO "Title"
+#
+# Writes films/{id}/c/{i}.jpg (letterboxed), films/{id}/f/{i}.jpg (centre crop), one frame per film second at
+# exactly 1872x1404 grayscale, each under 740,000 bytes, then films/{id}/meta.json. Without --out it uploads with
+# rclone to ${VSMP_RCLONE_REMOTE:-r2:vsmp}; with --out it writes under DIR instead and uploads nothing.
+# Needs ffmpeg/ffprobe (and rclone to upload). Written for macOS's bash 3.2.
+set -euo pipefail
+
+W=1872
+H=1404
+LIMIT=740000
+REMOTE=${VSMP_RCLONE_REMOTE:-r2:vsmp}
+
+die() { echo "vsmp-add: $*" >&2; exit 1; }
+usage() { die "usage: vsmp-add [--out DIR] VIDEO \"Title\""; }
+
+out=""
+if [ "${1:-}" = "--out" ]; then
+  [ $# -ge 2 ] || usage
+  out=$2
+  shift 2
+fi
+[ $# -eq 2 ] || usage
+src=$1
+title=$2
+[ -f "$src" ] || die "no such file: $src"
+[ -n "$title" ] || die "title is empty"
+
+need() { command -v "$1" >/dev/null || die "$1 not found (brew install $2)"; }
+need ffmpeg ffmpeg
+need ffprobe ffmpeg
+[ -n "$out" ] || need rclone rclone
+
+# Film id: 6 chars of a hash of the title, so re-adding the same title replaces that film.
+if command -v shasum >/dev/null; then hash=$(printf %s "$title" | shasum -a 256); else hash=$(printf %s "$title" | sha256sum); fi
+id=${hash:0:6}
+
+probe() { ffprobe -v error -select_streams v:0 -show_entries "$1" -of default=noprint_wrappers=1:nokey=1 "$src" | head -1; }
+duration=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$src")
+transfer=$(probe stream=color_transfer)
+sar=$(probe stream=sample_aspect_ratio)
+size="$(probe stream=width)x$(probe stream=height)"
+[ -n "$duration" ] && [ "$duration" != "N/A" ] || die "can't read the duration of $src"
+
+hdr=no
+tonemap=""
+case "$transfer" in
+  smpte2084 | arib-std-b67)
+    hdr=yes
+    ffmpeg -hide_banner -filters 2>/dev/null | grep ' zscale ' >/dev/null ||
+      die "$src is HDR ($transfer) but this ffmpeg has no zscale filter; install one built with libzimg (brew install ffmpeg)"
+    tonemap="zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,"
+    ;;
+esac
+
+# Crop: run cropdetect at ~20 points through the film and keep the most common answer. Fully dark frames
+# report nonsense (or nothing), so only positive sizes count.
+echo "Detecting crop ($duration s, $size, SAR $sar, transfer ${transfer:-unknown})…"
+crop=$(
+  for k in $(seq 1 20); do
+    t=$(awk -v d="$duration" -v k="$k" 'BEGIN { printf "%.2f", d * k / 21 }')
+    ffmpeg -nostdin -hide_banner -nostats -ss "$t" -i "$src" -map 0:v:0 -frames:v 3 -vf cropdetect=round=2:reset=0 -f null - 2>&1 |
+      grep -o 'crop=[0-9]*:[0-9]*:[0-9]*:[0-9]*' | tail -1 || true
+  done | awk -F'[=:]' '$2 > 0 && $3 > 0' | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }'
+)
+[ -n "$crop" ] || crop="crop=iw:ih:0:0"
+echo "Using $crop"
+
+if [ -n "$out" ]; then
+  dir="$out/films/$id"
+  rm -rf "$dir"
+else
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/vsmp.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  dir="$tmp/films/$id"
+fi
+mkdir -p "$dir/c" "$dir/f"
+
+# fps=1 goes first: it only picks frames by timestamp, so the geometry and tone-map below run on one frame per
+# second instead of every frame. Padding happens in RGB because ffmpeg pads gray frames with 16, not 0.
+echo "Extracting frames…"
+ffmpeg -nostdin -hide_banner -loglevel error -stats -i "$src" -filter_complex "
+  [0:v:0]fps=1,$crop,scale=trunc(iw*sar/2)*2:ih,setsar=1,${tonemap}format=gray,split=2[a][b];
+  [a]scale=$W:$H:force_original_aspect_ratio=decrease:flags=lanczos,format=rgb24,pad=$W:$H:-1:-1:black,format=gray[c];
+  [b]scale=$W:$H:force_original_aspect_ratio=increase:flags=lanczos,crop=$W:$H[f]" \
+  -map '[c]' -q:v 2 -start_number 0 "$dir/c/%d.jpg" \
+  -map '[f]' -q:v 2 -start_number 0 "$dir/f/%d.jpg"
+
+# Size guard: re-encode any frame at or over the limit at lower quality until it fits, always from the first-pass
+# frame so quality is only lost once.
+reencoded=0
+while IFS= read -r -d '' f; do
+  mv "$f" "$f.orig"
+  q=3
+  ffmpeg -nostdin -v error -y -i "$f.orig" -q:v $q "$f"
+  while [ "$(wc -c <"$f" | tr -d ' ')" -ge $LIMIT ]; do
+    q=$((q + 1))
+    [ $q -le 31 ] || die "can't get $f under $LIMIT bytes"
+    ffmpeg -nostdin -v error -y -i "$f.orig" -q:v $q "$f"
+  done
+  rm "$f.orig"
+  reencoded=$((reencoded + 1))
+done < <(find "$dir/c" "$dir/f" -name '*.jpg' -size +$((LIMIT - 1))c -print0)
+[ -z "$(find "$dir/c" "$dir/f" -name '*.jpg' -size +$((LIMIT - 1))c)" ] || die "frames still over $LIMIT bytes"
+
+count=$(find "$dir/c" -name '*.jpg' | wc -l | tr -d ' ')
+[ "$count" = "$(find "$dir/f" -name '*.jpg' | wc -l | tr -d ' ')" ] || die "c/ and f/ frame counts differ"
+[ -f "$dir/c/0.jpg" ] && [ -f "$dir/c/$((count - 1)).jpg" ] || die "frames aren't numbered 0..$((count - 1))"
+
+esc=${title//\\/\\\\}
+esc=${esc//\"/\\\"}
+printf '{"title":"%s","frameCount":%d}\n' "$esc" "$count" >"$dir/meta.json"
+
+if [ -z "$out" ]; then
+  echo "Uploading to $REMOTE/films/$id…"
+  # Frames first, meta.json last: the film only shows in the picker once all its frames are there. sync, not copy,
+  # so re-adding a shorter cut of the same title removes the old frames past its end.
+  rclone sync "$dir" "$REMOTE/films/$id" --exclude meta.json --transfers 32 --checkers 32 --progress
+  rclone copyto "$dir/meta.json" "$REMOTE/films/$id/meta.json"
+fi
+
+largest=$(find "$dir/c" "$dir/f" -name '*.jpg' -exec wc -c {} + | awk '$2 != "total" && $1 > m { m = $1 } END { print m }')
+cat <<EOF
+
+Added "$title"
+  id          $id
+  frames      $count (one per second, $(awk -v n="$count" 'BEGIN { printf "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60 }'))
+  source      $size SAR $sar, HDR $hdr, $crop
+  re-encoded  $reencoded frame(s) over $LIMIT bytes; largest now $largest bytes
+  written to  $([ -n "$out" ] && echo "$dir" || echo "$REMOTE/films/$id")
+EOF

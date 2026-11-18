@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="VSMP">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="data:,">
+<title>Very Slow Movie</title>
+<style>
+  :root { color-scheme: light dark; --fg: #111; --bg: #fff; --muted: #666; --line: #ccc; --on: #111; --on-fg: #fff; --err: #c00; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #eee; --bg: #111; --muted: #999; --line: #444; --on: #eee; --on-fg: #111; --err: #ff7b72; } }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 32rem; padding: 1rem 1rem 3rem; font: 17px/1.4 system-ui, -apple-system, sans-serif; color: var(--fg); background: var(--bg); }
+  img { display: block; width: 100%; aspect-ratio: 4 / 3; background: #888; border: 1px solid var(--line); }
+  h1 { font-size: 1.3rem; margin: .8rem 0 .2rem; }
+  h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 1.4rem 0 .4rem; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  fieldset:disabled { opacity: .5; }
+  .muted { color: var(--muted); }
+  .row { display: flex; gap: .5rem; flex-wrap: wrap; }
+  .row > * { flex: 1 1 0; }
+  button { min-height: 44px; padding: .4rem .6rem; font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 8px; touch-action: manipulation; }
+  button[aria-pressed=true] { background: var(--on); color: var(--on-fg); border-color: var(--on); }
+  button small { display: block; font-size: .75rem; opacity: .75; }
+  #films button { display: block; width: 100%; text-align: left; margin-bottom: .4rem; }
+  label.day { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; font-size: .85rem; }
+  label.day input { width: 24px; height: 24px; }
+  input[type=time] { font: inherit; min-height: 44px; padding: 0 .4rem; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 8px; }
+  #err { color: var(--err); min-height: 1.4em; }
+</style>
+</head>
+<body>
+<img id="preview" alt="Frame on the display">
+<h1 id="title">…</h1>
+<div id="where" class="muted"></div>
+<div id="left" class="muted"></div>
+<div id="err" aria-live="polite"></div>
+
+<fieldset id="controls" disabled>
+<div class="row"><button id="play">Pause</button></div>
+
+<h2>Jump</h2>
+<div class="row">
+  <button data-jump="-600">−10m</button><button data-jump="-60">−1m</button>
+  <button data-jump="60">+1m</button><button data-jump="600">+10m</button>
+</div>
+
+<h2>Speed: whole film takes</h2>
+<div class="row" id="speeds"></div>
+
+<h2>Framing</h2>
+<div class="row"><button data-framing="c">Letterbox</button><button data-framing="f">Fill</button></div>
+
+<h2>Dither</h2>
+<div class="row"><button data-dither="s">Server</button><button data-dither="d">Device</button></div>
+
+<h2>Film</h2>
+<div id="films"></div>
+
+<h2>Schedule</h2>
+<div class="row" id="days"></div>
+<div class="row" style="margin-top:.6rem">
+  <input type="time" id="start" aria-label="Start"><input type="time" id="end" aria-label="End">
+  <button id="save">Save</button>
+</div>
+<div id="tz" class="muted"></div>
+
+<h2>Display</h2>
+<div class="row"><button id="wipe">Clear ghosting</button></div>
+</fieldset>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const SPEEDS = [3, 6, 13, 39];
+let view = null;
+let scheduleDirty = false;
+let sent = 0; // sequence number of the latest request
+let drawn = 0; // sequence number of the response on screen
+
+// Returns true if the server accepted the request. An expired Access session answers with a redirect to the
+// login page: reload to go through it. A network error just waits for the next poll.
+async function call(path, body) {
+  const seq = ++sent;
+  let res;
+  try {
+    res = await fetch(path, {
+      redirect: "manual",
+      ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    });
+  } catch {
+    $("err").textContent = "Offline — retrying";
+    return false;
+  }
+  const isJson = (res.headers.get("Content-Type") || "").startsWith("application/json");
+  if (res.type === "opaqueredirect" || (!isJson && res.status < 400)) { location.reload(); return false; }
+  const data = isJson ? await res.json() : { error: `Server error ${res.status}` };
+  if (!res.ok) { $("err").textContent = data.error || `Error ${res.status}`; return false; }
+  if (seq < drawn) return true; // a newer response is already on screen
+  drawn = seq;
+  $("err").textContent = "";
+  view = data;
+  draw();
+  return true;
+}
+
+const act = (action, extra) => call("/api/control", { action, ...extra });
+
+function hms(s) {
+  s = Math.floor(s);
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function toggle(label, pressed, onclick) {
+  const b = document.createElement("button");
+  b.innerHTML = label;
+  b.setAttribute("aria-pressed", pressed);
+  b.onclick = onclick;
+  return b;
+}
+
+function draw() {
+  const { state, title, position, duration, daysLeft, inWindow, films } = view;
+  const key = `${state.filmId}-${Math.floor(position)}-${state.framing}${state.dither}`;
+  if ($("preview").dataset.key !== key) { $("preview").dataset.key = key; $("preview").src = "/preview?k=" + encodeURIComponent(key); }
+  $("title").textContent = title || "No film selected";
+  $("where").textContent = title ? `${hms(position)} of ${hms(duration)}` + (state.paused ? " · paused" : inWindow ? "" : " · outside schedule, holding") : "";
+  $("left").textContent = title ? `${daysLeft.toFixed(1)} office days left` : "";
+  $("play").textContent = state.paused ? "Play" : "Pause";
+
+  const perWeek = state.schedule.days.length || 1;
+  $("speeds").replaceChildren(...SPEEDS.map((n) => {
+    const wk = Math.round(n / perWeek);
+    return toggle(`${wk >= 1 ? `~${wk} wk` : `${n} days`}<small>${n} office days</small>`, state.officeDays === n, () => act("speed", { officeDays: n }));
+  }));
+  document.querySelectorAll("[data-framing]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.framing === state.framing));
+  document.querySelectorAll("[data-dither]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.dither === state.dither));
+
+  $("films").replaceChildren(...films.map((f) => {
+    const b = toggle("", f.id === state.filmId, () => f.id !== state.filmId && act("film", { id: f.id }));
+    b.textContent = `${f.title} (${hms(f.frameCount)})`;
+    return b;
+  }));
+  if (!films.length) $("films").innerHTML = '<div class="muted">No films yet. Add one with vsmp-add.</div>';
+
+  if (!scheduleDirty) {
+    $("days").replaceChildren(...DAYS.map((name, d) => {
+      const l = document.createElement("label");
+      l.className = "day";
+      l.innerHTML = `<input type="checkbox" value="${d}"${state.schedule.days.includes(d) ? " checked" : ""}>${name}`;
+      return l;
+    }));
+    $("start").value = state.schedule.start;
+    $("end").value = state.schedule.end;
+  }
+  $("tz").textContent = state.schedule.tz;
+  $("controls").disabled = false;
+}
+
+$("play").onclick = () => act(view.state.paused ? "play" : "pause");
+document.querySelectorAll("[data-jump]").forEach((b) => (b.onclick = () => act("jump", { seconds: Number(b.dataset.jump) })));
+document.querySelectorAll("[data-framing]").forEach((b) => (b.onclick = () => act("framing", { framing: b.dataset.framing })));
+document.querySelectorAll("[data-dither]").forEach((b) => (b.onclick = () => act("dither", { dither: b.dataset.dither })));
+["days", "start", "end"].forEach((id) => $(id).addEventListener("input", () => (scheduleDirty = true)));
+$("save").onclick = async () => {
+  const days = [...document.querySelectorAll("#days input:checked")].map((i) => Number(i.value));
+  if (await act("schedule", { days, start: $("start").value, end: $("end").value })) {
+    scheduleDirty = false;
+    draw();
+  }
+};
+$("wipe").onclick = () => confirm("Run the panel's ghost-clearing cycle on its next wake? It flashes for 2–3 minutes.") && act("wipe");
+
+call("/api/state");
+setInterval(() => document.visibilityState === "visible" && call("/api/state"), 30000);
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && call("/api/state"));
+</script>
+</body>
+</html>

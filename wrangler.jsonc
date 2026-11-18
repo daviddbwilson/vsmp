@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vsmp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // Only the custom domain may serve the Worker, so Cloudflare Access can't be bypassed via another hostname.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    // Placeholder: replace with your own hostname (its zone must be on your Cloudflare account).
+    { "pattern": "vsmp.example.com", "custom_domain": true }
+  ],
+  // Secrets (wrangler secret put): DEVICE_MAC, DEVICE_TOKEN. Locally: .dev.vars.
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "vsmp" }],
+  // Bundle src/page.html as a string and assets/idle.png as an ArrayBuffer.
+  "rules": [
+    { "type": "Text", "globs": ["**/*.html"], "fallthrough": true },
+    { "type": "Data", "globs": ["**/*.png"], "fallthrough": true }
+  ],
+  "observability": { "enabled": true }
+}
