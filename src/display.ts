@@ -22,6 +22,8 @@ export type DisplayInput = {
   now: number;
   origin: string;
   specialFunction: string | null;
+  // Added to image URLs as ?t= so /frame still authenticates if the firmware omits its headers on image downloads.
+  token?: string;
 };
 
 export function currentFrame(state: State, frameCount: number, now: number): Frame | null {
@@ -49,13 +51,14 @@ export function displayResponse(input: DisplayInput): { json: DisplayJson; markW
     firmware_url: null,
     ...(input.specialFunction ? { action: input.specialFunction } : {}),
   };
-  const idleUrl = `${origin}/frame/idle`;
+  const t = input.token ? `t=${encodeURIComponent(input.token)}` : "";
+  const idleUrl = `${origin}/frame/idle${t && `?${t}`}`;
 
   // !== rather than >: if state.json is reset (wipeGen back to 0), Clear ghosting keeps working.
   if (state.wipeGen !== input.wipedGen) {
     return { json: { ...base, image_url: idleUrl, filename: WIPER }, markWiped: true };
   }
   const f = currentFrame(state, input.frameCount, now);
-  const image_url = f ? `${origin}/frame/${f.id}/${f.framing}/${f.i}?d=${f.dither}` : idleUrl;
+  const image_url = f ? `${origin}/frame/${f.id}/${f.framing}/${f.i}?d=${f.dither}${t && `&${t}`}` : idleUrl;
   return { json: { ...base, image_url, filename: frameFilename(f, state.wipeGen) }, markWiped: false };
 }

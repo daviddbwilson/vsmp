@@ -1,0 +1,45 @@
+#!/bin/bash
+# One-off uploader. It never deploys the Worker or changes its settings. Run it from the repo on the Mac and leave it running:
+#   - uploads every finished file that appears under .ship/r2/ to the vsmp bucket, same path
+#   - stops when .ship/done exists and nothing is left to upload
+# Progress goes to .ship/ship.log. Needs `npm install` and `npx wrangler login` to have been run first.
+set -u
+cd "$(dirname "$0")" || exit 1
+if [ "${1:-}" != "--inner" ]; then exec caffeinate -ims /bin/bash "$0" --inner; fi
+
+S=.ship
+W=node_modules/.bin/wrangler
+BUCKET=vsmp
+mkdir -p "$S/r2"
+touch "$S/uploaded.txt"
+log() { echo "$(date '+%H:%M:%S') $*" | tee -a "$S/ship.log"; }
+
+[ -x "$W" ] || { log "wrangler is missing: run npm install first"; exit 1; }
+"$W" whoami >>"$S/ship.log" 2>&1 || { log "not logged in: run npx wrangler login first"; exit 1; }
+log "started; uploading frames as they appear"
+
+put() {  # $1 = path relative to .ship/r2
+  case "$1" in *.png) t=image/png ;; *.jpg) t=image/jpeg ;; *.json) t=application/json ;; *) t=application/octet-stream ;; esac
+  if "$W" r2 object put "$BUCKET/$1" --file "$S/r2/$1" --content-type "$t" --remote >/dev/null 2>>"$S/errors.log"; then
+    echo "$1" >>"$S/uploaded.txt"
+  else
+    echo "$(date '+%H:%M:%S') upload failed: $1" >>"$S/ship.log"
+  fi
+}
+export -f put; export S W BUCKET
+
+while true; do
+  (cd "$S/r2" && find . -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.json' \) | sed 's|^\./||' | sort -V) >"$S/have.txt"
+  sort "$S/uploaded.txt" >"$S/up.sorted"
+  sort "$S/have.txt" | comm -23 - "$S/up.sorted" | sort -V >"$S/todo.txt"
+  n=$(wc -l <"$S/todo.txt" | tr -d ' ')
+  if [ "$n" -gt 0 ]; then
+    head -300 "$S/todo.txt" | xargs -P 6 -I{} /bin/bash -c 'put "$1"' _ {}
+    log "uploaded so far: $(wc -l <"$S/uploaded.txt" | tr -d ' ') files ($n were waiting)"
+  elif [ -f "$S/done" ]; then
+    log "all done: $(wc -l <"$S/uploaded.txt" | tr -d ' ') files uploaded. You can close this window."
+    exit 0
+  else
+    sleep 15
+  fi
+done

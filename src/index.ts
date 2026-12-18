@@ -29,6 +29,10 @@ const macMatches = (req: Request, env: Env) =>
 const isDevice = (req: Request, env: Env) =>
   !!env.DEVICE_TOKEN && macMatches(req, env) && req.headers.get("Access-Token") === env.DEVICE_TOKEN;
 
+// Image downloads: the device's headers, or the token that /api/display put in the image URL.
+const mayFetchFrame = (req: Request, url: URL, env: Env) =>
+  isDevice(req, env) || (!!env.DEVICE_TOKEN && url.searchParams.get("t") === env.DEVICE_TOKEN);
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
@@ -52,6 +56,7 @@ export default {
         now: Date.now(),
         origin: url.origin,
         specialFunction: req.headers.get("special_function"),
+        token: env.DEVICE_TOKEN,
       });
       if (markWiped) await writeWipedGen(env.BUCKET, state.wipeGen);
       return json(body);
@@ -62,11 +67,11 @@ export default {
       return new Response(null, { status: 204 });
     }
     if (route === "GET /frame/idle") {
-      return isDevice(req, env) ? image(idlePng, "image/png") : forbidden();
+      return mayFetchFrame(req, url, env) ? image(idlePng, "image/png") : forbidden();
     }
     const m = req.method === "GET" ? url.pathname.match(FRAME_ROUTE) : null;
     if (m) {
-      if (!isDevice(req, env)) return forbidden();
+      if (!mayFetchFrame(req, url, env)) return forbidden();
       const framing = m[2] as Frame["framing"];
       return frameResponse(env.BUCKET, { id: m[1], framing, i: Number(m[3]), dither: url.searchParams.get("d") === "d" ? "d" : "s" });
     }
@@ -107,6 +112,12 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 async function frameResponse(bucket: R2Bucket, f: Frame): Promise<Response> {
+  // Films ingested with ingest/vsmp-frames.py are stored as finished 4-bit PNGs and sent as they are.
+  // Only the letterboxed framing is rendered for those, so Fill falls back to it.
+  for (const framing of new Set([f.framing, "c"])) {
+    const png = await bucket.get(`films/${f.id}/${framing}/${f.i}.png`);
+    if (png) return image(await png.arrayBuffer(), "image/png");
+  }
   const obj = await bucket.get(`films/${f.id}/${f.framing}/${f.i}.jpg`);
   if (!obj) return new Response("no such frame", { status: 404 });
   const jpeg = new Uint8Array(await obj.arrayBuffer());

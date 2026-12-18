@@ -25,6 +25,13 @@ describe("displayResponse", () => {
     expect(json.filename).toBe("abc123-61-cs0");
   });
 
+  it("adds the token to image URLs when given one", () => {
+    const withToken = { ...base, token: "s3cret" };
+    expect(displayResponse(withToken).json.image_url).toBe("https://vsmp.example.com/frame/abc123/c/61?d=s&t=s3cret");
+    expect(displayResponse({ ...withToken, state: DEFAULT_STATE }).json.image_url).toBe("https://vsmp.example.com/frame/idle?t=s3cret");
+    expect(displayResponse(withToken).json.filename).toBe(displayResponse(base).json.filename);
+  });
+
   it("keeps the longest filename within the firmware's limits", () => {
     const name = frameFilename({ id: "zz99zz", i: 999999, framing: "f", dither: "d" }, 12345);
     expect(name.length).toBeLessThanOrEqual(31);
