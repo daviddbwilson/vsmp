@@ -1,50 +1,68 @@
 # VSMP for the TRMNL X
 
 A Very Slow Movie Player for the [TRMNL X](https://trmnl.com/products/x/spec-sheet): a film you own, shown one
-frame at a time on the 1872×1404, 16-gray e-ink panel, so that it takes weeks of office days to play through.
+frame at a time on the 1872×1404, 16-gray e-ink panel, so that it takes weeks to play through. A new frame arrives
+about once a minute during the hours you choose; the rest of the time the screen holds still.
+
+The idea is Bryan Boyer's [Very Slow Movie Player](https://bryan.medium.com/very-slow-movie-player-499f76c48b62).
+Earlier builds, such as Tom Whitwell's [SlowMovie](https://github.com/TomWhitwell/SlowMovie), drive a small 1-bit
+panel from a Raspberry Pi. This one has no Pi: the TRMNL X fetches each frame from a small server of your own, and
+you steer it from your phone.
 
 It is three pieces:
 
 - **A Cloudflare Worker** (`src/`) that the TRMNL X talks to directly as its own server ("BYOS"), in place of
   TRMNL's cloud. It works out which frame should be on screen from a weekly schedule, tones and dithers that
   frame to 16 grays, and serves a phone page for steering it.
-- **One R2 bucket** that holds the films (every frame twice, as 1872×1404 grayscale JPEGs: letterboxed and
-  centre-cropped) plus `state.json` (written by the phone) and `wiped.json` (written by the device path).
-- **`ingest/vsmp-add`**, a bash script for the Mac that turns a video file into a film in the bucket.
+- **One R2 bucket** that holds the films (one 1872×1404 grayscale frame per film second) plus `state.json`
+  (written by the phone) and `wiped.json` (written by the device path).
+- **`ingest/vsmp-add`**, one command on your computer that turns a video file into a film in the bucket. For
+  every second of film it keeps the sharpest frame, so motion-blurred frames mostly stay off the screen.
 
-The film only moves during the schedule (default Tue–Thu, 09:00–18:00 Pacific). Outside it the screen holds its
-last frame and the next window carries on from there. Speed is set as "the whole film takes N office days".
+The film only moves during the schedule. Outside it the screen holds its last frame and the next window carries
+on from there. Speed is set as "the whole film takes N scheduled days".
 
-## Requirements
+## What you need
 
-- **Workers Paid** ($5/month). Each new frame costs roughly 0.3–0.4 s of CPU (JPEG decode, dither, PNG encode),
-  well past the free plan's 10 ms.
-- A domain on your Cloudflare account for the Worker's custom domain, and Cloudflare Zero Trust (free) for Access.
-- Node 20+ on the machine you deploy from; `ffmpeg` and `rclone` on the Mac you ingest from.
+- A **TRMNL X**.
+- A **Cloudflare account** with a domain on it, **Workers Paid** ($5/month) and Zero Trust (free) for Access.
+  Each new frame costs roughly 0.3–0.4 s of CPU (JPEG decode, dither, PNG encode), well past the free plan's
+  10 ms. Films ingested with `--png` skip that work, so the free plan may be enough for those; that is untested.
+- A Mac (or Linux machine) with Node 20+, `ffmpeg`, and `python3` with `numpy` and `pillow`.
+- **A DRM-free video file of a film you own.** Films bought from Apple or Amazon are DRM-protected and can't be
+  read by ffmpeg; this project doesn't do disc ripping or DRM removal. No films or frames are included here.
+
+## Set it up with a coding agent
+
+The quickest route is to let Claude Code (or another coding agent) do it. Clone the repo, open it in the agent,
+and say: **"Read AGENTS.md and set this up for me."** It will ask you for a hostname, a time zone and a film
+file, run the commands, and hand you the few steps only a person can do (logging in to Cloudflare, two dashboard
+settings, and typing the server address into the device). The rest of this README is the same procedure by hand.
 
 ## Set up the server
 
-1. `npm install`
+1. `npm install`, then `npx wrangler login`.
 2. Create the bucket: `npx wrangler r2 bucket create vsmp`
-3. In `wrangler.jsonc`, replace `vsmp.example.com` in `routes` with your hostname. Leave `workers_dev` and
-   `preview_urls` off: the custom domain must be the only way in, or Access could be bypassed.
+3. Copy `vsmp.config.example.json` to `vsmp.config.json` and put your hostname in it, e.g. `vsmp.yourdomain.com`
+   (lowercase, no `https://`). The domain must be on your Cloudflare account. The file is gitignored.
 4. Set the device secrets:
    ```sh
    npx wrangler secret put DEVICE_MAC     # the X's Wi-Fi MAC, e.g. AA:BB:CC:DD:EE:FF (case doesn't matter)
    npx wrangler secret put DEVICE_TOKEN   # any long random string, e.g. from: openssl rand -hex 24
    ```
-   The device sends its MAC as the `ID` header. If you don't know it, deploy, point the device at the server, and
-   look for `setup from unknown ID …` in `npx wrangler tail`.
+   The device sends its MAC as the `ID` header. If you don't know it, set any placeholder, deploy, point the
+   device at the server, look for `setup from unknown ID …` in `npx wrangler tail`, and set the secret again.
 
    Don't rotate `DEVICE_TOKEN` without re-entering the server URL on the device afterwards. The firmware only
    runs setup when it holds no key, so with a stale key every poll gets a 403 and it shows its API-error screen.
-5. `npx wrangler deploy`
-6. After the first deploy, open the phone page, pick a film (or tap any control), and check that `state.json` now
-   exists in the bucket: the first control action creates it.
+5. `npm run deploy`. Use this and not `npx wrangler deploy`: it fills your hostname into a local copy of
+   `wrangler.jsonc` first. `workers_dev` and `preview_urls` stay off, so the custom domain is the only way in
+   and Access can't be bypassed.
 
-**How secure is this?** `/api/setup` gives the token to anyone who sends the right MAC in the `ID` header, so the
-device routes are effectively protected by the MAC plus an unpublished hostname. They expose the film frames and
-which frame is playing, nothing more; the controls, state and preview are behind Access.
+**How secure is this?** `/api/setup` gives the token to anyone who sends the right MAC in the `ID` header, and
+image URLs carry the token as `?t=`, so the device routes are effectively protected by the MAC plus an
+unpublished hostname. They expose the film frames and which frame is playing, nothing more; the controls, state
+and preview are behind Access.
 
 ### Cloudflare Access (protects the phone page, control API and preview)
 
@@ -79,7 +97,7 @@ for blocked requests while the device makes its first few polls.
 ### Point the TRMNL X at the server
 
 Open the device's Wi-Fi setup portal, and in its custom/API server field enter `https://vsmp.example.com`
-exactly: lowercase, `https://`, no trailing slash or path. The firmware sends its `ID`/`Access-Token` headers on
+exactly as in `vsmp.config.json`: lowercase, `https://`, no trailing slash or path. The firmware sends its `ID`/`Access-Token` headers on
 image downloads only when the image URL starts with that string (`isSameOrigin` in the firmware's
 `lib/trmnl/src/http_utils.cpp`), and `/frame` needs them.
 
@@ -92,49 +110,47 @@ to last weeks rather than months.
 With BYOS the server never offers firmware updates. To update, point the device back at TRMNL's server for a while
 (this clears the key again), or flash it from <https://trmnl.com/flash>.
 
-### Troubleshooting: `/frame` answers 403
-
-If the installed firmware doesn't send `ID`/`Access-Token` with image downloads (`npx wrangler tail` shows
-`/api/display` succeeding and `/frame` getting 403), put the token in `image_url` as `?t=…` in `src/display.ts`
-and accept that query parameter in `isDevice` in `src/index.ts`.
-
-## Add a film (on the Mac)
+## Add a film
 
 ```sh
-brew install ffmpeg rclone
-rclone config   # once: see below
-ingest/vsmp-add ~/Movies/Some\ Film.mkv "Some Film"
+brew install ffmpeg
+python3 -m pip install numpy pillow
+ingest/vsmp-add --start 45 ~/Movies/Some\ Film.mkv "Some Film"
 ```
 
-The film appears in the phone page's film list when the upload finishes (`meta.json` goes up last).
+`--start 45` skips the first 45 seconds (studio logos); leave it out to start at the first frame. The film
+appears in the phone page's film list when the upload finishes.
 
-**rclone remote for R2.** In the Cloudflare dashboard, R2 → Manage R2 API tokens → create a token with Object
-Read & Write on the `vsmp` bucket. Then `rclone config` → new remote named `r2`, storage `s3`, provider
-`Cloudflare`, the token's access key ID and secret, endpoint `https://<account-id>.r2.cloudflarestorage.com`.
-A token scoped to one bucket can't check or create buckets, so also set `no_check_bucket = true` on the remote.
-The script uploads to `r2:vsmp`; set `VSMP_RCLONE_REMOTE` to use another remote or bucket.
+What it does: for every second of film it reads all the frames, drops blank ones (fades, cuts to black), keeps
+the sharpest, and saves it letterboxed at exactly 1872×1404 in grayscale, under the firmware's 750,000-byte limit.
+A blank second shows the picture before it. Anamorphic sources (DVDs) are stretched to square pixels, and HDR
+sources are tone-mapped to SDR. Then it uploads every frame, and `meta.json` last.
 
-What the script does: reads duration, sample aspect ratio and colour transfer with `ffprobe`; runs `cropdetect`
-at 20 points and takes the most common crop (removing baked-in letterbox bars); corrects anamorphic pixels;
-tone-maps HDR (PQ/HLG) to SDR with `zscale` + `tonemap`; takes one frame per film second; and writes each frame
-twice at exactly 1872×1404 in grayscale, letterboxed (`c/`) and centre-cropped (`f/`). Any JPEG at or over
-740,000 bytes is re-encoded at lower quality. The film id is 6 characters of a hash of the title, so adding the
-same title again replaces that film (the upload is an `rclone sync`, so a shorter cut leaves no stale frames).
-
-- `--out DIR` writes the same `films/{id}/…` layout under `DIR` and uploads nothing (useful for testing).
-- A two-hour film is 7,200 frames × 2 framings: a few GB in R2, around $0.10 a month.
-- To remove a film: `rclone purge r2:vsmp/films/<id>`.
-
-The script works from DRM-free video files you already have. Films bought from Apple or Amazon are DRM-protected
-and can't be read by ffmpeg; this project doesn't do disc ripping or DRM removal.
+- **Time.** A two-hour film takes roughly an hour to render and about as long to upload. The Mac is kept awake.
+  Both steps can be stopped and run again with the same arguments; finished work is skipped.
+- **Faster uploads.** By default it uploads with wrangler, which needs no extra credentials. With
+  [rclone](https://rclone.org) it is several times faster: create an R2 API token (R2 → Manage R2 API tokens,
+  Object Read & Write on the `vsmp` bucket), run `rclone config` (new remote `r2`, storage `s3`, provider
+  `Cloudflare`, the token's key and secret, endpoint `https://<account-id>.r2.cloudflarestorage.com`,
+  `no_check_bucket = true`), and set `VSMP_RCLONE_REMOTE=r2:vsmp`.
+- **Size.** A two-hour film is about 7,200 frames: 1–2 GB in R2, inside its free 10 GB.
+- `--png` tones and dithers on your computer and stores finished PNGs (needs `numba`). The Worker then sends them
+  untouched, so the look can only be changed by ingesting again.
+- `--no-upload` stops after rendering. Frames are under `.vsmp-work/r2/films/<id>/`.
+- The film id is 6 characters of a hash of the title, so adding the same title again replaces that film.
+- To remove a film, delete `films/<id>/` from the bucket in the Cloudflare dashboard, or
+  `rclone purge r2:vsmp/films/<id>`.
 
 ## Use it
 
 Open the hostname on your phone, log in through Access, and add it to the home screen (Safari: Share → Add to Home
-Screen). The page shows the frame currently on the device, the title, the position, and office days left at this
-speed. Under that: play/pause, jumps of ±1 and ±10 minutes, four speed presets (3, 6, 13 or 39 office days for the
-whole film, labelled by weeks at your schedule), the film list, Letterbox/Fill, Server/Device dither, the schedule,
-and Clear ghosting.
+Screen). The page shows the frame currently on the device, the title, the position, and scheduled days left at
+this speed. Under that: play/pause, jumps of ±1 and ±10 minutes, four speed presets (3, 6, 13 or 39 scheduled days
+for the whole film), the film list, Letterbox/Fill, Server/Device dither, the schedule, and Clear ghosting.
+
+**Set the schedule first.** It starts as Tue–Thu, 09:00–18:00, Pacific time. Tick the days, set the hours and
+press Save. If your phone is in another time zone, a button under the schedule offers to switch to it. For a
+screen at home, every day from morning to evening works well.
 
 Changes reach the device on its next poll: within 60 s during the schedule, within 15 minutes outside it.
 Schedule and speed changes don't move the film; choosing a different film starts it from the beginning.
@@ -165,8 +181,8 @@ The render tests also decode each PNG with Pillow to check it independently of o
 with Pillow (`pip3 install pillow`) and are skipped, with a warning, without it.
 
 Local server: put `DEVICE_MAC=…` and `DEVICE_TOKEN=…` in `.dev.vars`, write a film locally with
-`ingest/vsmp-add --out /tmp/vsmp-out clip.mkv "Test Film"`, copy it into local R2 with
-`npx wrangler r2 object put vsmp/films/<id>/c/0.jpg --file /tmp/vsmp-out/films/<id>/c/0.jpg --local` (and so on
+`ingest/vsmp-add --no-upload clip.mkv "Test Film"`, copy it into local R2 with
+`npx wrangler r2 object put vsmp/films/<id>/c/0.jpg --file .vsmp-work/r2/films/<id>/c/0.jpg --local` (and so on
 for each file and `meta.json`), then `npm run dev` and call the API with the device headers:
 
 ```sh
@@ -183,7 +199,7 @@ Locally, `wrangler dev` rewrites the request host to the custom-domain route, so
 - Every new frame flashes the panel briefly (the X does a full refresh per update; every 8th is a slower clear).
 - Controls land within 60 s during the schedule and within 15 minutes outside it.
 - One device, one film at a time. No queue, no auto-advance: at the end the last frame stays up.
-- The schedule's time zone is `America/Los_Angeles`; the phone page edits days and times, not the zone.
-  To change it, edit `schedule.tz` in `state.json` in the bucket.
+- `ingest/vsmp-add` stores the letterboxed framing only, so **Fill** shows the same picture as Letterbox.
 - A very grainy frame can still make a PNG over the firmware's limit; then the Worker sends that frame's JPEG for
   the device to dither instead.
+- The HDR tone-map and `--png` paths have had less use than the default path.

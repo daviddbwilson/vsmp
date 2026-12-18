@@ -24,6 +24,16 @@ export const DEFAULT_STATE: State = {
   wipeGen: 0,
 };
 
+export function validZone(tz: unknown): tz is string {
+  if (typeof tz !== "string") return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const DAY_MS = 86_400_000;
 const formatters = new Map<string, Intl.DateTimeFormat>();
 

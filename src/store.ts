@@ -1,5 +1,5 @@
 import { FILM_ID, reduce, type Action } from "./control";
-import { DEFAULT_STATE, type State } from "./playhead";
+import { DEFAULT_STATE, validZone, type State } from "./playhead";
 
 export type Meta = { title: string; frameCount: number };
 export type Playhead = { state: State; etag: string | null; frameCount: number }; // frameCount 0: no film
@@ -7,16 +7,6 @@ export type Playhead = { state: State; etag: string | null; frameCount: number }
 export async function readMeta(bucket: R2Bucket, id: string): Promise<Meta | null> {
   const obj = await bucket.get(`films/${id}/meta.json`);
   return obj ? obj.json() : null;
-}
-
-function validZone(tz: unknown): tz is string {
-  if (typeof tz !== "string") return false;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // state.json may be missing or hand-edited: fill gaps from the defaults, and keep a usable time zone.

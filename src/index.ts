@@ -112,13 +112,18 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 async function frameResponse(bucket: R2Bucket, f: Frame): Promise<Response> {
-  // Films ingested with ingest/vsmp-frames.py are stored as finished 4-bit PNGs and sent as they are.
-  // Only the letterboxed framing is rendered for those, so Fill falls back to it.
-  for (const framing of new Set([f.framing, "c"])) {
+  // ingest/vsmp-add stores only the letterboxed framing, so Fill falls back to it when a film has no f/ frames.
+  // A film ingested with --png is stored as finished 4-bit PNGs, which are sent as they are.
+  const framings = [...new Set([f.framing, "c"])];
+  for (const framing of framings) {
     const png = await bucket.get(`films/${f.id}/${framing}/${f.i}.png`);
     if (png) return image(await png.arrayBuffer(), "image/png");
   }
-  const obj = await bucket.get(`films/${f.id}/${f.framing}/${f.i}.jpg`);
+  let obj: R2ObjectBody | null = null;
+  for (const framing of framings) {
+    obj = await bucket.get(`films/${f.id}/${framing}/${f.i}.jpg`);
+    if (obj) break;
+  }
   if (!obj) return new Response("no such frame", { status: 404 });
   const jpeg = new Uint8Array(await obj.arrayBuffer());
   if (f.dither === "d") return image(jpeg, "image/jpeg");

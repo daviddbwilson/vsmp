@@ -4,7 +4,7 @@
   "description": "Very Slow Movie Player server for the TRMNL X (Cloudflare Worker)",
   "scripts": {
     "dev": "wrangler dev --local",
-    "deploy": "wrangler deploy",
+    "deploy": "node scripts/deploy.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

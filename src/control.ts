@@ -1,4 +1,4 @@
-import { reanchor, type State } from "./playhead";
+import { reanchor, validZone, type State } from "./playhead";
 
 export type Action =
   | { action: "play" }
@@ -8,7 +8,7 @@ export type Action =
   | { action: "film"; id: string }
   | { action: "framing"; framing: "c" | "f" }
   | { action: "dither"; dither: "s" | "d" }
-  | { action: "schedule"; days: number[]; start: string; end: string }
+  | { action: "schedule"; days: number[]; start: string; end: string; tz?: string }
   | { action: "wipe" };
 
 export const FILM_ID_PATTERN = "[a-z0-9]{6}";
@@ -43,7 +43,8 @@ export function parseAction(b: any): Action | string {
       if (typeof start !== "string" || typeof end !== "string" || !HHMM.test(start) || !HHMM.test(end) || start >= end) {
         return "start/end are HH:MM, start < end";
       }
-      return { action: "schedule", days, start, end };
+      if (b.tz !== undefined && !validZone(b.tz)) return "tz is an IANA time zone name";
+      return { action: "schedule", days, start, end, ...(b.tz ? { tz: b.tz } : {}) };
     }
     default:
       return "unknown action";
@@ -69,7 +70,7 @@ export function reduce(state: State, a: Action, duration: number, now: number): 
     case "dither":
       return { ...s, dither: a.dither };
     case "schedule":
-      return { ...s, schedule: { ...s.schedule, days: a.days, start: a.start, end: a.end } };
+      return { ...s, schedule: { ...s.schedule, days: a.days, start: a.start, end: a.end, ...(a.tz ? { tz: a.tz } : {}) } };
     case "wipe":
       return { ...s, wipeGen: s.wipeGen + 1 };
   }
