@@ -1,5 +1,6 @@
 import page from "./page.html";
-import idlePng from "../assets/idle.png";
+import idleXPng from "../assets/idle.png";
+import idleOgPng from "../assets/idle-og.png";
 import { FILM_ID_PATTERN, parseAction } from "./control";
 import { currentFrame, displayResponse, type Frame } from "./display";
 import { daysLeft, inWindow, position, type State } from "./playhead";
@@ -10,7 +11,11 @@ interface Env {
   BUCKET: R2Bucket;
   DEVICE_MAC: string;
   DEVICE_TOKEN: string;
+  PANEL?: string; // "x" (TRMNL X, the default) or "og" (TRMNL OG); set by scripts/deploy.mjs
 }
+
+// The picture shown before a film is chosen has to match the panel's size.
+const idleFor = (env: Env) => (env.PANEL === "og" ? idleOgPng : idleXPng);
 
 const FRAME_ROUTE = new RegExp(`^/frame/(${FILM_ID_PATTERN})/([cf])/(\\d+)$`);
 
@@ -67,7 +72,7 @@ export default {
       return new Response(null, { status: 204 });
     }
     if (route === "GET /frame/idle") {
-      return mayFetchFrame(req, url, env) ? image(idlePng, "image/png") : forbidden();
+      return mayFetchFrame(req, url, env) ? image(idleFor(env), "image/png") : forbidden();
     }
     const m = req.method === "GET" ? url.pathname.match(FRAME_ROUTE) : null;
     if (m) {
@@ -89,7 +94,7 @@ export default {
     if (route === "GET /preview") {
       const { state, frameCount } = await loadPlayhead(env.BUCKET);
       const f = currentFrame(state, frameCount, Date.now());
-      return f ? frameResponse(env.BUCKET, f) : image(idlePng, "image/png");
+      return f ? frameResponse(env.BUCKET, f) : image(idleFor(env), "image/png");
     }
     if (route === "GET /api/state") {
       const { state, frameCount } = await loadPlayhead(env.BUCKET);

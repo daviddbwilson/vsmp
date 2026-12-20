@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Turn a film into TRMNL X frames: one 1872x1404 grayscale picture per second of film.
+"""Turn a film into TRMNL frames: one grayscale picture per second of film, sized for the panel.
+
+    --panel x    TRMNL X:  1872x1404, 16 grays (the default)
+    --panel og   TRMNL OG: 800x480, 4 grays (needs firmware 1.6 or newer on the device)
 
 For each second it loads every frame, drops blank ones (fades, cuts to black), keeps the sharpest
-and letterboxes it to 1872x1404. By default it saves a JPEG, which the Worker tones and dithers when
-the device asks for it. With --png it applies a fixed tone curve and a 16-gray Floyd-Steinberg dither
-here and saves a finished 4-bit PNG, which the Worker sends as it is.
+and letterboxes it to the panel. For the X it saves a JPEG by default, which the Worker tones and
+dithers when the device asks for it. With --png, and always for the OG, it applies a fixed tone curve
+and a Floyd-Steinberg dither here and saves a finished PNG, which the Worker sends as it is.
 
-    ingest/vsmp-frames.py FILM "Title" --out DIR [--start SECONDS] [--png]
+    ingest/vsmp-frames.py FILM "Title" --out DIR [--panel x|og] [--start SECONDS] [--end SECONDS] [--png]
 
 writes DIR/films/<id>/c/<n>.jpg (or .png) and DIR/films/<id>/meta.json: the layout of the R2 bucket.
---start skips studio logos at the front. Safe to re-run: finished seconds are skipped.
+--start skips studio logos at the front and --end stops before the end credits; both are positions in the
+video file, in seconds. Safe to re-run: finished seconds are skipped.
 Anamorphic sources (DVDs) are stretched to square pixels and HDR sources (PQ, HLG) are tone-mapped to SDR.
-Needs ffmpeg, ffprobe and python3 with numpy and pillow; --png also needs numba.
+Needs ffmpeg, ffprobe and python3 with numpy and pillow; --png and --panel og also need numba.
 Most people run this through ingest/vsmp-add, which also uploads the result.
 """
 import argparse
@@ -30,8 +34,12 @@ import io
 import numpy as np
 from PIL import Image, ImageFilter
 
-W, H = 1872, 1404
-PNG_LIMIT = 740_000  # the firmware rejects images of 750,000 bytes or more
+# Per panel: width, height, gray levels, PNG bit depth, byte limit, and the gray levels to fall back to when a
+# grainy frame is too big. The firmware rejects images of 750,000 bytes or more on the X and 90,000 on the OG.
+PANELS = {
+    "x": (1872, 1404, 16, 4, 740_000, 4),
+    "og": (800, 480, 4, 2, 88_000, 2),
+}
 
 
 HDR_TO_SDR = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
@@ -132,50 +140,57 @@ def _chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
-def png4(levels16):
-    """Encode an HxW array of values 0..15 as a 4-bit grayscale PNG."""
-    h, w = levels16.shape
-    packed = (levels16[:, 0::2] << 4) | levels16[:, 1::2]
+def png_gray(levels, bits, limit):
+    """Encode an HxW array of gray levels (0 .. 2**bits - 1) as a grayscale PNG of that bit depth."""
+    h, w = levels.shape
+    per = 8 // bits  # pixels per byte; both panel widths divide evenly
+    packed = np.zeros((h, w // per), np.uint8)
+    for k in range(per):
+        packed |= levels[:, k::per] << (8 - bits * (k + 1))
     # Sub filter (type 1): dithered rows compress a little smaller than unfiltered.
     rows = np.empty((h, packed.shape[1] + 1), np.uint8)
     rows[:, 0] = 1
     rows[:, 1] = packed[:, 0]
     rows[:, 2:] = packed[:, 1:] - packed[:, :-1]
-    ihdr = struct.pack(">IIBBBBB", w, h, 4, 0, 0, 0, 0)
+    ihdr = struct.pack(">IIBBBBB", w, h, bits, 0, 0, 0, 0)
     for level in (6, 9):
         data = (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr)
                 + _chunk(b"IDAT", zlib.compress(rows.tobytes(), level)) + _chunk(b"IEND", b""))
-        if len(data) < PNG_LIMIT:
+        if len(data) < limit:
             break
     return data
 
 
 def do_second(job):
-    path, w, h, vf, png, folder, i, t = job
+    path, w, h, vf, png, panel, folder, i, t = job
+    W, H, levels, bits, limit, fallback = PANELS[panel]
     frames = read_second(path, t, w, h, vf)
     keep = [k for k in range(len(frames)) if not is_blank(frames[k])]
     if not keep:
         return {"i": i, "blank": True}
     best = max(keep, key=lambda k: sharpness(frames[k]))
-    ph = min(H, round(h * W / w) // 2 * 2)
-    pic = np.asarray(Image.fromarray(frames[best]).resize((W, ph), Image.LANCZOS), dtype=np.float32) / 255
+    # Fit inside the panel: bars above and below a wide film, or at the sides of a narrow one.
+    pw, ph = W, round(h * W / w) // 2 * 2
+    if ph > H:
+        pw, ph = round(w * H / h) // 2 * 2, H
+    pic = np.asarray(Image.fromarray(frames[best]).resize((pw, ph), Image.LANCZOS), dtype=np.float32) / 255
     canvas = np.zeros((H, W), np.uint8)  # black bars
-    y0 = (H - ph) // 2
+    x0, y0 = (W - pw) // 2, (H - ph) // 2
     if not png:
-        canvas[y0:y0 + ph] = np.uint8(pic * 255 + 0.5)
+        canvas[y0:y0 + ph, x0:x0 + pw] = np.uint8(pic * 255 + 0.5)
         for q in (92, 85, 75, 60, 40):
             buf = io.BytesIO()
             Image.fromarray(canvas).save(buf, "JPEG", quality=q)
             data = buf.getvalue()
-            if len(data) < PNG_LIMIT:
+            if len(data) < limit:
                 break
         write(os.path.join(folder, f"{i}.jpg"), data)
         return {"i": i, "bytes": len(data)}
-    canvas[y0:y0 + ph] = floyd_steinberg(tone(pic), 16)
-    data = png4(canvas)
-    if len(data) >= PNG_LIMIT:  # very grainy: 4 grays always fits
-        canvas[y0:y0 + ph] = floyd_steinberg(tone(pic), 4) * 5
-        data = png4(canvas)
+    canvas[y0:y0 + ph, x0:x0 + pw] = floyd_steinberg(tone(pic), levels)
+    data = png_gray(canvas, bits, limit)
+    if len(data) >= limit:  # very grainy: fewer grays compress much smaller
+        canvas[y0:y0 + ph, x0:x0 + pw] = floyd_steinberg(tone(pic), fallback) * ((levels - 1) // (fallback - 1))
+        data = png_gray(canvas, bits, limit)
     write(os.path.join(folder, f"{i}.png"), data)
     return {"i": i, "bytes": len(data)}
 
@@ -193,14 +208,20 @@ def main():
     ap.add_argument("title")
     ap.add_argument("--out", required=True)
     ap.add_argument("--start", type=float, default=0, help="film seconds to skip at the front (studio logos)")
+    ap.add_argument("--end", type=float, default=0, help="film seconds at which to stop (the start of the end credits)")
     ap.add_argument("--max-seconds", type=float, default=0, help="stop after this long; run again to carry on")
-    ap.add_argument("--png", action="store_true", help="tone and dither here and save finished 4-bit PNGs")
+    ap.add_argument("--panel", choices=sorted(PANELS), default="x", help="x = TRMNL X (default), og = TRMNL OG")
+    ap.add_argument("--png", action="store_true", help="tone and dither here and save finished PNGs (always on for og)")
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 4)
     a = ap.parse_args()
 
     w, h, duration, vf = probe(a.film)
+    a.png = a.png or a.panel != "x"  # only the X path has a Worker renderer for JPEGs
     ext = "png" if a.png else "jpg"
-    count = int(duration - a.start)
+    end = min(duration, a.end) if a.end else duration
+    if end <= a.start:
+        raise SystemExit("--end must be later than --start")
+    count = int(end - a.start)
     film_id = hashlib.sha256(a.title.encode()).hexdigest()[:6]  # same id as ingest/vsmp-add gives this title
     base = os.path.join(a.out, "films", film_id)
     folder = os.path.join(base, "c")
@@ -210,12 +231,13 @@ def main():
     if os.path.exists(log):
         for line in open(log):
             r = json.loads(line)
-            seen[r["i"]] = r
+            if r["i"] < count:  # a run with a later --end may have rendered further
+                seen[r["i"]] = r
 
     if a.png:
         floyd_steinberg(np.zeros((2, 2), np.float32), 16)  # compile before the workers fork
     began = time.time()
-    todo = [(a.film, w, h, vf, a.png, folder, i, a.start + i) for i in range(count) if i not in seen]
+    todo = [(a.film, w, h, vf, a.png, a.panel, folder, i, a.start + i) for i in range(count) if i not in seen]
     batch = a.workers * 4
     with Pool(a.workers) as pool, open(log, "a") as fh:
         for b in range(0, len(todo), batch):
@@ -238,7 +260,8 @@ def main():
             os.replace(dst + ".tmp", dst)
             filled += 1
     if len(seen) == count:
-        write(os.path.join(base, "meta.json"), json.dumps({"title": a.title, "frameCount": count}).encode())
+        write(os.path.join(base, "meta.json"), json.dumps({"title": a.title, "frameCount": count, "panel": a.panel,
+                                                             "width": PANELS[a.panel][0], "height": PANELS[a.panel][1]}).encode())
     print(f"{film_id} {a.title}: {len(seen)}/{count} seconds done, {len(seen) - len(good)} blank, "
           f"{filled} filled this run, {time.time() - began:.0f}s")
 

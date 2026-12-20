@@ -22,13 +22,16 @@ setting it up for someone on their own Cloudflare account, and the rules for wor
 
 Ask these in one go, before running anything:
 
-1. **Hostname** for the server, on a domain that is already on their Cloudflare account (e.g. `vsmp.theirdomain.com`).
+1. **Which device**: a TRMNL X or a TRMNL OG. For an OG, also ask them to confirm its firmware is 1.6 or newer
+   (shown in their TRMNL account) and that it will stay plugged in.
+2. **Hostname** for the server, on a domain that is already on their Cloudflare account (e.g. `vsmp.theirdomain.com`).
    If they have no domain on Cloudflare, stop: they need to add or buy one first.
-2. **Where the screen will live and when it should play**: time zone (IANA name), days of the week, start and
+3. **Where the screen will live and when it should play**: time zone (IANA name), days of the week, start and
    end time. For a screen at home, suggest every day, 08:00–21:00.
-3. **The film**: path to a DRM-free video file, the title to show, and how many seconds of studio logos to skip
-   at the start (they can scrub the file to find out; 0 is fine).
-4. Whether they are on **Workers Paid** ($5/month). The default pipeline needs it.
+4. **The film**: path to a DRM-free video file, the title to show, how many seconds of studio logos to skip
+   at the start, and where the end credits begin (they can scrub the file to find out; both are optional).
+5. Whether they are on **Workers Paid** ($5/month). The X's default pipeline needs it. An OG gets finished
+   frames, so try the free plan first for an OG.
 
 ### 2. Check the machine
 
@@ -36,6 +39,7 @@ Ask these in one go, before running anything:
 node -v                                  # 20 or newer
 ffmpeg -version | head -1                # else: brew install ffmpeg
 python3 -c 'import numpy, PIL'           # else: python3 -m pip install numpy pillow
+python3 -c 'import numba'                # TRMNL OG only; else: python3 -m pip install numba
 npm install
 npx wrangler whoami                      # if not logged in, the person runs: npx wrangler login
 ```
@@ -47,7 +51,7 @@ and set `CLOUDFLARE_ACCOUNT_ID` for the commands below.
 
 ```sh
 npx wrangler r2 bucket create vsmp
-printf '{ "hostname": "%s" }\n' "<hostname>" > vsmp.config.json
+printf '{ "hostname": "%s", "panel": "%s" }\n' "<hostname>" "<x or og>" > vsmp.config.json
 openssl rand -hex 24 | npx wrangler secret put DEVICE_TOKEN
 printf %s "<MAC or 00:00:00:00:00:00 for now>" | npx wrangler secret put DEVICE_MAC
 npm run deploy
@@ -101,8 +105,12 @@ person restart the device. The tail should then show `/api/setup` once and `/api
 ### 7. The film
 
 ```sh
-ingest/vsmp-add --start <seconds> "<path to file>" "<Title>"
+ingest/vsmp-add --start <seconds> --end <seconds> "<path to file>" "<Title>"
 ```
+
+It reads the panel from `vsmp.config.json`. Before the full run, render ten seconds with
+`--no-upload --end <start + 10>` under a throwaway title and look at one frame: it should be the panel's size
+(1872×1404 for the X, 800×480 for the OG) with the picture undistorted.
 
 This runs for one to two hours for a feature film (rendering, then uploading). Run it in the background, report
 progress now and then, and if it stops, run the same command again: it resumes. It ends with `Added "<Title>"`.
@@ -112,6 +120,23 @@ progress now and then, and if it stops, run the same command again: it resumes. 
 Tell the person to open `https://<hostname>` on their phone, log in, add it to the home screen, tap the film
 in the film list, and check the schedule and time zone shown there. The device picks it up on its next poll.
 Finish by telling them what is running, where (account, hostname, bucket), and what it costs.
+
+## First run on a TRMNL OG
+
+The OG path has not been run on a real device by this repo's author. You are the first hardware test, so check
+each of these and tell the person plainly which passed:
+
+1. After the device is pointed at the server and before a film is chosen, the screen shows the idle picture
+   (a 1-bit 800×480 PNG). If it shows an error instead, the device is rejecting the image or not reaching `/frame`.
+2. After a film is chosen, `npx wrangler tail` shows `/api/display` 200 then `/frame/<id>/c/<n>` 200, and the
+   screen shows a film frame in 4 grays.
+3. If the frame is drawn in pure black and white, or not at all, the firmware is older than 1.6. The person
+   updates it through TRMNL, then re-enters the server URL.
+4. If frames fail to draw, compare one stored frame with TRMNL's format: `magick identify` should report an
+   800x480 2-bit grayscale PNG under 90,000 bytes. The format is produced in `png_gray` in
+   `ingest/vsmp-frames.py`; the panel table at the top of that file holds the sizes and limits.
+
+Report anything you had to change back to the repo's owner so the fix lands upstream.
 
 ## When something is wrong
 

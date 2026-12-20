@@ -11,8 +11,10 @@ const fail = (msg) => {
   process.exit(1);
 };
 
-let hostname = process.env.VSMP_HOSTNAME;
-if (!hostname && existsSync("vsmp.config.json")) hostname = JSON.parse(readFileSync("vsmp.config.json", "utf8")).hostname;
+const config = existsSync("vsmp.config.json") ? JSON.parse(readFileSync("vsmp.config.json", "utf8")) : {};
+const hostname = process.env.VSMP_HOSTNAME || config.hostname;
+const panel = process.env.VSMP_PANEL || config.panel || "x";
+if (panel !== "x" && panel !== "og") fail(`"panel" is "x" (TRMNL X) or "og" (TRMNL OG), not "${panel}".`);
 if (!hostname) fail('no hostname. Copy vsmp.config.example.json to vsmp.config.json and set "hostname".');
 if (hostname === PLACEHOLDER) fail(`"${PLACEHOLDER}" is the placeholder. Put your own hostname in vsmp.config.json.`);
 // The device compares the server URL as typed with the image URL, so keep to a plain lowercase hostname.
@@ -23,6 +25,7 @@ if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(ho
 const base = readFileSync("wrangler.jsonc", "utf8");
 if (!base.includes(PLACEHOLDER)) fail(`wrangler.jsonc no longer contains ${PLACEHOLDER}; restore the placeholder route.`);
 writeFileSync("wrangler.local.jsonc", base.replaceAll(PLACEHOLDER, hostname));
-console.log(`deploy: https://${hostname}`);
-const run = spawnSync("npx", ["wrangler", "deploy", "-c", "wrangler.local.jsonc", ...process.argv.slice(2)], { stdio: "inherit" });
+console.log(`deploy: https://${hostname} (panel ${panel})`);
+const args = ["wrangler", "deploy", "-c", "wrangler.local.jsonc", "--var", `PANEL:${panel}`, ...process.argv.slice(2)];
+const run = spawnSync("npx", args, { stdio: "inherit" });
 process.exit(run.status ?? 1);

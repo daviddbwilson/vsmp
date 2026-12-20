@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # vsmp-add — turn a video file into a VSMP film and upload it to the R2 bucket.
 #
-#   ingest/vsmp-add [--start SECONDS] [--png] [--no-upload] VIDEO "Title"
+#   ingest/vsmp-add [--panel x|og] [--start SECONDS] [--end SECONDS] [--png] [--no-upload] VIDEO "Title"
 #
 # 1. Frames: ingest/vsmp-frames.py picks the sharpest frame of every film second and writes it letterboxed at
-#    1872x1404 under .vsmp-work/r2/films/<id>/ (see that script for --start and --png).
+#    the panel's size under .vsmp-work/r2/films/<id>/. --panel is x (TRMNL X, 1872x1404) or og (TRMNL OG,
+#    800x480); without it the "panel" in vsmp.config.json is used, else x. --start skips studio logos and --end stops before the end
+#    credits (both are positions in the video file, in seconds); see that script for --png.
 # 2. Upload: every frame goes to the bucket, then meta.json last, so the film only shows in the picker once it
 #    is complete.
 #
@@ -19,7 +21,7 @@ set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 die() { echo "vsmp-add: $*" >&2; exit 1; }
-usage() { die "usage: vsmp-add [--start SECONDS] [--png] [--no-upload] VIDEO \"Title\""; }
+usage() { die "usage: vsmp-add [--panel x|og] [--start SECONDS] [--end SECONDS] [--png] [--no-upload] VIDEO \"Title\""; }
 
 # Keep the Mac awake for the whole run.
 if [ -z "${VSMP_AWAKE:-}" ] && command -v caffeinate >/dev/null; then
@@ -28,10 +30,13 @@ fi
 
 frames_args=()
 upload=yes
+panel=""
+png=no
 while [ $# -gt 0 ]; do
   case "$1" in
-    --start) [ $# -ge 2 ] || usage; frames_args+=(--start "$2"); shift 2 ;;
-    --png) frames_args+=(--png); shift ;;
+    --start | --end) [ $# -ge 2 ] || usage; frames_args+=("$1" "$2"); shift 2 ;;
+    --panel) [ $# -ge 2 ] || usage; panel=$2; shift 2 ;;
+    --png) frames_args+=(--png); png=yes; shift ;;
     --no-upload) upload=no; shift ;;
     --) shift; break ;;
     -*) usage ;;
@@ -47,6 +52,15 @@ title=$2
 command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || die "ffmpeg not found (brew install ffmpeg)"
 command -v python3 >/dev/null || die "python3 not found"
 python3 -c 'import numpy, PIL' 2>/dev/null || die "python3 needs numpy and pillow: python3 -m pip install numpy pillow"
+if [ -z "$panel" ] && [ -f "$repo/vsmp.config.json" ]; then
+  panel=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("panel", ""))' "$repo/vsmp.config.json")
+fi
+panel=${panel:-x}
+case "$panel" in x | og) ;; *) die "panel is x (TRMNL X) or og (TRMNL OG), not \"$panel\"" ;; esac
+frames_args+=(--panel "$panel")
+if [ "$panel" != x ] || [ "$png" = yes ]; then
+  python3 -c 'import numba' 2>/dev/null || die "finished PNG frames need numba: python3 -m pip install numba"
+fi
 
 W="$repo/node_modules/.bin/wrangler"
 BUCKET=${VSMP_BUCKET:-vsmp}
@@ -70,9 +84,11 @@ r2="$work/r2"
 dir="$r2/films/$id"
 mkdir -p "$r2"
 
-echo "Rendering frames for \"$title\" (film id $id) into $dir"
+echo "Rendering frames for \"$title\" (film id $id, panel $panel) into $dir"
 python3 "$repo/ingest/vsmp-frames.py" "$src" "$title" --out "$r2" ${frames_args[@]+"${frames_args[@]}"} || die "rendering failed; run the same command again to carry on"
 [ -f "$dir/meta.json" ] || die "rendering did not finish; run the same command again to carry on"
+
+count=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["frameCount"])' "$dir/meta.json")
 
 if [ "$upload" = no ]; then
   echo "Not uploading (--no-upload). Frames are in $dir"
@@ -98,7 +114,8 @@ else
   echo "Uploading to the $BUCKET bucket with wrangler…"
   pass=0
   while true; do
-    (cd "$r2" && find "films/$id" -type f \( -name '*.png' -o -name '*.jpg' \)) | sort >"$work/have.txt"
+    (cd "$r2" && find "films/$id" -type f \( -name '*.png' -o -name '*.jpg' \)) |
+      awk -F'[/.]' -v n="$count" '$(NF-1) + 0 < n' | sort >"$work/have.txt"
     sort -u "$done_list" | comm -23 "$work/have.txt" - >"$work/todo.txt"
     n=$(wc -l <"$work/todo.txt" | tr -d ' ')
     [ "$n" -gt 0 ] || break
@@ -115,7 +132,6 @@ else
     die "uploading meta.json failed; see $errors, then run the same command again"
 fi
 
-count=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["frameCount"])' "$dir/meta.json")
 cat <<END
 
 Added "$title"

@@ -1,7 +1,8 @@
-# VSMP for the TRMNL X
+# VSMP for TRMNL
 
-A Very Slow Movie Player for the [TRMNL X](https://trmnl.com/products/x/spec-sheet): a film you own, shown one
-frame at a time on the 1872×1404, 16-gray e-ink panel, so that it takes weeks to play through. A new frame arrives
+A Very Slow Movie Player for the [TRMNL X](https://trmnl.com/products/x/spec-sheet) and the
+[TRMNL OG](https://trmnl.com/products/og/spec-sheet): a film you own, shown one frame at a time on the e-ink
+panel, so that it takes weeks to play through. A new frame arrives
 about once a minute during the hours you choose; the rest of the time the screen holds still.
 
 The idea is Bryan Boyer's [Very Slow Movie Player](https://bryan.medium.com/very-slow-movie-player-499f76c48b62).
@@ -14,7 +15,7 @@ It is three pieces:
 - **A Cloudflare Worker** (`src/`) that the TRMNL X talks to directly as its own server ("BYOS"), in place of
   TRMNL's cloud. It works out which frame should be on screen from a weekly schedule, tones and dithers that
   frame to 16 grays, and serves a phone page for steering it.
-- **One R2 bucket** that holds the films (one 1872×1404 grayscale frame per film second) plus `state.json`
+- **One R2 bucket** that holds the films (one panel-sized grayscale frame per film second) plus `state.json`
   (written by the phone) and `wiped.json` (written by the device path).
 - **`ingest/vsmp-add`**, one command on your computer that turns a video file into a film in the bucket. For
   every second of film it keeps the sharpest frame, so motion-blurred frames mostly stay off the screen.
@@ -24,7 +25,9 @@ on from there. Speed is set as "the whole film takes N scheduled days".
 
 ## What you need
 
-- A **TRMNL X**.
+- A **TRMNL X** (1872×1404, 16 grays) or a **TRMNL OG** (800×480, 4 grays, firmware 1.6 or newer). This was
+  built and run on an X. The OG path follows TRMNL's published image format and has not been run on a device
+  yet; see "TRMNL OG" below.
 - A **Cloudflare account** with a domain on it, **Workers Paid** ($5/month) and Zero Trust (free) for Access.
   Each new frame costs roughly 0.3–0.4 s of CPU (JPEG decode, dither, PNG encode), well past the free plan's
   10 ms. Films ingested with `--png` skip that work, so the free plan may be enough for those; that is untested.
@@ -44,7 +47,8 @@ settings, and typing the server address into the device). The rest of this READM
 1. `npm install`, then `npx wrangler login`.
 2. Create the bucket: `npx wrangler r2 bucket create vsmp`
 3. Copy `vsmp.config.example.json` to `vsmp.config.json` and put your hostname in it, e.g. `vsmp.yourdomain.com`
-   (lowercase, no `https://`). The domain must be on your Cloudflare account. The file is gitignored.
+   (lowercase, no `https://`). The domain must be on your Cloudflare account. Set `"panel"` to `"x"` or `"og"`.
+   The file is gitignored.
 4. Set the device secrets:
    ```sh
    npx wrangler secret put DEVICE_MAC     # the X's Wi-Fi MAC, e.g. AA:BB:CC:DD:EE:FF (case doesn't matter)
@@ -118,11 +122,12 @@ python3 -m pip install numpy pillow
 ingest/vsmp-add --start 45 ~/Movies/Some\ Film.mkv "Some Film"
 ```
 
-`--start 45` skips the first 45 seconds (studio logos); leave it out to start at the first frame. The film
-appears in the phone page's film list when the upload finishes.
+`--start 45` skips the first 45 seconds (studio logos), and `--end 7080` stops at 1:58:00, before the end
+credits; both are positions in the video file, and both are optional. The film appears in the phone page's
+film list when the upload finishes.
 
 What it does: for every second of film it reads all the frames, drops blank ones (fades, cuts to black), keeps
-the sharpest, and saves it letterboxed at exactly 1872×1404 in grayscale, under the firmware's 750,000-byte limit.
+the sharpest, and saves it letterboxed at exactly the panel's size in grayscale, under the firmware's size limit.
 A blank second shows the picture before it. Anamorphic sources (DVDs) are stretched to square pixels, and HDR
 sources are tone-mapped to SDR. Then it uploads every frame, and `meta.json` last.
 
@@ -140,6 +145,20 @@ sources are tone-mapped to SDR. Then it uploads every frame, and `meta.json` las
 - The film id is 6 characters of a hash of the title, so adding the same title again replaces that film.
 - To remove a film, delete `films/<id>/` from the bucket in the Cloudflare dashboard, or
   `rclone purge r2:vsmp/films/<id>`.
+
+## TRMNL OG
+
+Set `"panel": "og"` in `vsmp.config.json` before deploying and before adding films. Then:
+
+- `ingest/vsmp-add` renders 800×480 frames, dithered to 4 grays on your computer and stored as finished 2-bit
+  PNGs under the OG's 90,000-byte limit (it needs `numba`: `python3 -m pip install numba`). The Worker sends them
+  untouched, so there is no per-frame CPU cost, and the Dither and Fill switches on the phone page do nothing.
+- The device needs **firmware 1.6 or newer** for 4 grays. Update it through TRMNL before pointing it at your
+  server; with BYOS the server never offers firmware updates.
+- Keep it **plugged in**. Waking every minute during the schedule drains the battery far faster than normal use.
+- A film is rendered for one panel. To show the same film on the other panel, add it again under another title.
+- If the screen stays on the idle picture or shows an error after you pick a film, check `npx wrangler tail`:
+  `/api/display` should answer 200 and be followed by a `/frame/...` request that also answers 200.
 
 ## Use it
 
