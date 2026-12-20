@@ -58,6 +58,7 @@
 
 <h2>Film</h2>
 <div id="films"></div>
+<div class="row" style="margin-top:.6rem"><button id="restart">Start this film again</button></div>
 
 <h2>Schedule</h2>
 <div class="row" id="days"></div>
@@ -177,6 +178,7 @@ $("save").onclick = async () => {
 };
 // Sends the saved days and times, not unsaved edits, so this changes the zone and nothing else.
 $("usetz").onclick = () => act("schedule", { ...view.state.schedule, tz: PHONE_TZ });
+$("restart").onclick = () => confirm("Go back to the first frame of this film?") && act("restart");
 $("wipe").onclick = () => confirm("Run the panel's ghost-clearing cycle on its next wake? It flashes for 2–3 minutes.") && act("wipe");
 
 call("/api/state");

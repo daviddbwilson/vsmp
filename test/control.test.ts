@@ -26,8 +26,21 @@ describe("reduce", () => {
     const next = reduce(s, { action: "schedule", days: [1, 2], start: "08:00", end: "17:00" }, 7200, now);
     expect(next.schedule).toEqual({ tz: "America/Los_Angeles", days: [1, 2], start: "08:00", end: "17:00" });
   });
-  it("film switch resets to 0", () => {
-    expect(reduce(s, { action: "film", id: "def456" }, 7200, now)).toMatchObject({ filmId: "def456", anchorPos: 0, anchorAt: now });
+  it("a film seen for the first time starts at 0, and the one left behind keeps its place", () => {
+    const next = reduce(s, { action: "film", id: "def456" }, 7200, now);
+    expect(next).toMatchObject({ filmId: "def456", anchorPos: 0, anchorAt: now, positions: { abc123: 100 } });
+    const back = reduce({ ...next, anchorPos: 40 }, { action: "film", id: "abc123" }, 7200, now);
+    expect(back).toMatchObject({ filmId: "abc123", anchorPos: 100, positions: { def456: 40 } });
+  });
+
+  it("a finished film starts again when chosen later", () => {
+    const done = reduce({ ...s, anchorPos: 7200 }, { action: "film", id: "def456" }, 7200, now);
+    expect(done.positions).toEqual({});
+    expect(reduce(done, { action: "film", id: "abc123" }, 7200, now).anchorPos).toBe(0);
+  });
+
+  it("restart goes back to the first frame", () => {
+    expect(reduce(s, { action: "restart" }, 7200, now)).toMatchObject({ filmId: "abc123", anchorPos: 0 });
   });
   it("re-anchors to now", () => {
     expect(reduce(s, { action: "framing", framing: "f" }, 7200, now + 60_000).anchorAt).toBe(now + 60_000);

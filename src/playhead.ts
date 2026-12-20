@@ -10,6 +10,7 @@ export type State = {
   dither: "s" | "d"; // s = server dither (PNG), d = device dither (raw JPEG)
   schedule: Schedule;
   wipeGen: number;
+  positions?: Record<string, number>; // where each other film was left, in film seconds, by film id
 };
 
 export const DEFAULT_STATE: State = {

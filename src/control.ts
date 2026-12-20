@@ -6,6 +6,7 @@ export type Action =
   | { action: "jump"; seconds: number }
   | { action: "speed"; officeDays: number }
   | { action: "film"; id: string }
+  | { action: "restart" }
   | { action: "framing"; framing: "c" | "f" }
   | { action: "dither"; dither: "s" | "d" }
   | { action: "schedule"; days: number[]; start: string; end: string; tz?: string }
@@ -21,6 +22,7 @@ export function parseAction(b: any): Action | string {
     case "play":
     case "pause":
     case "wipe":
+    case "restart":
       return { action: b.action };
     case "jump":
       return Number.isFinite(b.seconds) ? { action: "jump", seconds: b.seconds } : "seconds must be a number";
@@ -63,8 +65,21 @@ export function reduce(state: State, a: Action, duration: number, now: number): 
       return { ...s, anchorPos: Math.min(Math.max(s.anchorPos + a.seconds, 0), duration) };
     case "speed":
       return { ...s, officeDays: a.officeDays };
-    case "film":
-      return a.id === s.filmId ? s : { ...s, filmId: a.id, anchorPos: 0 };
+    case "film": {
+      if (a.id === s.filmId) return s;
+      // Remember where the current film was left, so switching back carries on from there. A finished film
+      // is forgotten, so it starts again.
+      const positions = { ...s.positions };
+      if (s.filmId) {
+        if (s.anchorPos < duration) positions[s.filmId] = s.anchorPos;
+        else delete positions[s.filmId];
+      }
+      const anchorPos = positions[a.id] ?? 0;
+      delete positions[a.id];
+      return { ...s, filmId: a.id, anchorPos, positions };
+    }
+    case "restart":
+      return { ...s, anchorPos: 0 };
     case "framing":
       return { ...s, framing: a.framing };
     case "dither":

@@ -165,14 +165,15 @@ Set `"panel": "og"` in `vsmp.config.json` before deploying and before adding fil
 Open the hostname on your phone, log in through Access, and add it to the home screen (Safari: Share → Add to Home
 Screen). The page shows the frame currently on the device, the title, the position, and scheduled days left at
 this speed. Under that: play/pause, jumps of ±1 and ±10 minutes, four speed presets (3, 6, 13 or 39 scheduled days
-for the whole film), the film list, Letterbox/Fill, Server/Device dither, the schedule, and Clear ghosting.
+for the whole film), the film list (tap to switch films), Letterbox/Fill, Server/Device dither, the schedule, and Clear ghosting.
 
 **Set the schedule first.** It starts as Tue–Thu, 09:00–18:00, Pacific time. Tick the days, set the hours and
 press Save. If your phone is in another time zone, a button under the schedule offers to switch to it. For a
 screen at home, every day from morning to evening works well.
 
 Changes reach the device on its next poll: within 60 s during the schedule, within 15 minutes outside it.
-Schedule and speed changes don't move the film; choosing a different film starts it from the beginning.
+Schedule and speed changes don't move the film. Tap a film in the list to switch to it: each film keeps its own
+place, so switching back carries on where you left it. "Start this film again" goes back to the first frame.
 
 **Clear ghosting** makes the device run its wipe cycle (2–3 minutes of black/white flashing) on its next wake,
 once, then redraw the current frame.
