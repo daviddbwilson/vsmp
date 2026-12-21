@@ -263,3 +263,8 @@ Locally, `wrangler dev` rewrites the request host to the custom-domain route, so
 - A very grainy frame can still make a PNG over the firmware's limit; then the Worker sends that frame's JPEG for
   the device to dither instead.
 - The HDR tone-map and `--png` paths have had less use than the default path.
+
+## Licence
+
+MIT; see `LICENSE`. This is a personal project, provided as is, with no promise of support. It contains no
+films or film frames: you bring a film you own.
