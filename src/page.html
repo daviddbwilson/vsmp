@@ -146,7 +146,8 @@ async function call(path, body) {
   if (!res.ok) { note(data.error || `Error ${res.status}`, true); return false; }
   if (seq < drawn) return true;
   drawn = seq;
-  if (body) note(data.inWindow ? "Sent. On the screen within a minute." : "Sent. On the screen within 15 minutes.");
+  const soon = data.inWindow ? "within a minute" : "within 15 minutes";
+  if (body) note(body.action === "pair" ? "Pairing is open for 10 minutes." : body.action === "wipe" ? `The screen will clear ${soon}.` : `Sent. On the screen ${soon}.`);
   else if ($("note").className) note("");
   view = data;
   draw();
