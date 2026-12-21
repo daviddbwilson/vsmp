@@ -35,3 +35,4 @@ His stated feedback on the first mock, 20 Dec 2026:
 - Restart belongs near the top with the skip controls.
 - Liked dark mode.
 - Skip row (20 Dec 2026): the gap that split back from forward looked ugly; the five buttons are evenly spaced.
+- Pause button (20 Dec 2026): a filled Pause read as a status ("this is paused"). Filled means selected or on; actions are outlined. Pause/Play is outlined, with a heavier border as the main control.
