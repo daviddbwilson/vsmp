@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_STATE, type State } from "../src/playhead";
-import { applyControl, loadPlayhead, normalizeState } from "../src/store";
+import { applyControl, loadPlayhead, normalizeState, readPaired, writePaired } from "../src/store";
 
 const now = Date.parse("2026-11-10T12:00:00-08:00");
 const s: State = { ...DEFAULT_STATE, filmId: "abc123", anchorAt: now, anchorPos: 100 };
@@ -62,5 +62,19 @@ describe("applyControl", () => {
   it("gives up after two lost races", async () => {
     const f = fakeBucket({ "state.json": JSON.stringify(s) }, () => f.write("state.json", JSON.stringify(s)));
     expect(await applyControl(f.bucket, { action: "pause" }, now)).toBeNull();
+  });
+});
+
+describe("writePaired", () => {
+  const first = { mac: "AA:BB:CC:DD:EE:FF", at: now, window: now + 1 };
+  it("creates paired.json, then only replaces the copy that was read", async () => {
+    const f = fakeBucket({});
+    expect(await readPaired(f.bucket)).toBeNull();
+    expect(await writePaired(f.bucket, first, null)).toBe(true);
+    const read = await readPaired(f.bucket);
+    expect(read?.record).toEqual(first);
+    f.write("paired.json", JSON.stringify({ ...first, mac: "other" }));
+    expect(await writePaired(f.bucket, { ...first, window: now + 2 }, read!.etag)).toBe(false);
+    expect(JSON.parse(f.objects["paired.json"]).mac).toBe("other");
   });
 });

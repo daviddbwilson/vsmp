@@ -1,4 +1,5 @@
 import { FILM_ID, reduce, type Action } from "./control";
+import type { Paired } from "./pairing";
 import { DEFAULT_STATE, validZone, type State } from "./playhead";
 
 export type Meta = { title: string; frameCount: number };
@@ -31,6 +32,21 @@ export async function readWipedGen(bucket: R2Bucket): Promise<number> {
 
 export async function writeWipedGen(bucket: R2Bucket, gen: number): Promise<void> {
   await bucket.put("wiped.json", JSON.stringify({ gen }));
+}
+
+// paired.json is written only by /api/setup. The put is conditional on the copy that was read, so two setup
+// calls in one window can't both succeed. The very first pairing (no paired.json yet) is unconditional.
+export async function readPaired(bucket: R2Bucket): Promise<{ record: Paired; etag: string } | null> {
+  const obj = await bucket.get("paired.json");
+  return obj ? { record: await obj.json<Paired>(), etag: obj.etag } : null;
+}
+
+export async function writePaired(bucket: R2Bucket, record: Paired, etag: string | null): Promise<boolean> {
+  const put = await bucket.put("paired.json", JSON.stringify(record), {
+    ...(etag ? { onlyIf: { etagMatches: etag } } : {}),
+    httpMetadata: { contentType: "application/json" },
+  });
+  return !!put;
 }
 
 export async function listFilms(bucket: R2Bucket): Promise<({ id: string } & Meta)[]> {

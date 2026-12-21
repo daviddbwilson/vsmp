@@ -1,3 +1,4 @@
+import { PAIR_WINDOW_MS } from "./pairing";
 import { reanchor, validZone, type State } from "./playhead";
 
 export type Action =
@@ -10,7 +11,8 @@ export type Action =
   | { action: "framing"; framing: "c" | "f" }
   | { action: "dither"; dither: "s" | "d" }
   | { action: "schedule"; days: number[]; start: string; end: string; tz?: string }
-  | { action: "wipe" };
+  | { action: "wipe" }
+  | { action: "pair" };
 
 export const FILM_ID_PATTERN = "[a-z0-9]{6}";
 export const FILM_ID = new RegExp(`^${FILM_ID_PATTERN}$`);
@@ -23,6 +25,7 @@ export function parseAction(b: any): Action | string {
     case "pause":
     case "wipe":
     case "restart":
+    case "pair":
       return { action: b.action };
     case "jump":
       return Number.isFinite(b.seconds) ? { action: "jump", seconds: b.seconds } : "seconds must be a number";
@@ -88,5 +91,7 @@ export function reduce(state: State, a: Action, duration: number, now: number): 
       return { ...s, schedule: { ...s.schedule, days: a.days, start: a.start, end: a.end, ...(a.tz ? { tz: a.tz } : {}) } };
     case "wipe":
       return { ...s, wipeGen: s.wipeGen + 1 };
+    case "pair":
+      return { ...s, pairUntil: now + PAIR_WINDOW_MS };
   }
 }

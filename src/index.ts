@@ -3,13 +3,13 @@ import idleXPng from "../assets/idle.png";
 import idleOgPng from "../assets/idle-og.png";
 import { FILM_ID_PATTERN, parseAction } from "./control";
 import { currentFrame, displayResponse, type Frame } from "./display";
+import { pairingOpen, setupResponse } from "./pairing";
 import { daysLeft, inWindow, position, type State } from "./playhead";
 import { render } from "./render";
-import { applyControl, listFilms, loadPlayhead, readMeta, readWipedGen, writeWipedGen } from "./store";
+import { applyControl, listFilms, loadPlayhead, normalizeState, readMeta, readPaired, readWipedGen, writePaired, writeWipedGen } from "./store";
 
 interface Env {
   BUCKET: R2Bucket;
-  DEVICE_MAC: string;
   DEVICE_TOKEN: string;
   PANEL?: string; // "x" (TRMNL X, the default) or "og" (TRMNL OG); set by scripts/deploy.mjs
 }
@@ -28,13 +28,9 @@ const image = (body: Uint8Array | ArrayBuffer, type: string) =>
   new Response(body, { headers: { "Content-Type": type, "Cache-Control": "no-store" } });
 const forbidden = () => new Response("forbidden", { status: 403 });
 
-const macMatches = (req: Request, env: Env) =>
-  !!env.DEVICE_MAC && (req.headers.get("ID") ?? "").toLowerCase() === env.DEVICE_MAC.toLowerCase();
+const isDevice = (req: Request, env: Env) => !!env.DEVICE_TOKEN && req.headers.get("Access-Token") === env.DEVICE_TOKEN;
 
-const isDevice = (req: Request, env: Env) =>
-  !!env.DEVICE_TOKEN && macMatches(req, env) && req.headers.get("Access-Token") === env.DEVICE_TOKEN;
-
-// Image downloads: the device's headers, or the token that /api/display put in the image URL.
+// Image downloads: the device's header, or the token that /api/display put in the image URL.
 const mayFetchFrame = (req: Request, url: URL, env: Env) =>
   isDevice(req, env) || (!!env.DEVICE_TOKEN && url.searchParams.get("t") === env.DEVICE_TOKEN);
 
@@ -43,13 +39,18 @@ export default {
     const url = new URL(req.url);
     const route = `${req.method} ${url.pathname}`;
 
-    // Device routes (Access bypasses these; they authenticate by the device's headers).
+    // Device routes (Access bypasses these; they authenticate by the device's token).
+    // Setup hands out that token, so it is closed except in a pairing window opened from the phone page.
     if (route === "GET /api/setup") {
-      if (!macMatches(req, env) || !env.DEVICE_TOKEN) {
-        console.log("setup from unknown ID", req.headers.get("ID"));
-        return json({ status: 404 }, 404);
-      }
-      return json({ status: 200, api_key: env.DEVICE_TOKEN, friendly_id: "VSMP", message: "VSMP" });
+      const now = Date.now();
+      const id = req.headers.get("ID");
+      const obj = await env.BUCKET.get("state.json");
+      const { pairUntil } = normalizeState(obj ? await obj.json<Partial<State>>() : {});
+      const found = pairUntil !== undefined && now < pairUntil ? await readPaired(env.BUCKET) : null;
+      const res = setupResponse({ pairUntil, paired: found?.record ?? null, now, id, token: env.DEVICE_TOKEN });
+      if (res.paired && (await writePaired(env.BUCKET, res.paired, found?.etag ?? null))) return json(res.body);
+      console.log("setup refused for ID", id);
+      return json({ status: 404 }, 404);
     }
     if (route === "GET /api/display") {
       if (!isDevice(req, env)) return forbidden();
@@ -138,7 +139,7 @@ async function frameResponse(bucket: R2Bucket, f: Frame): Promise<Response> {
 
 async function view(bucket: R2Bucket, state: State, frameCount: number) {
   const now = Date.now();
-  const films = await listFilms(bucket);
+  const [films, paired] = await Promise.all([listFilms(bucket), readPaired(bucket)]);
   return {
     state,
     title: films.find((f) => f.id === state.filmId)?.title ?? null,
@@ -147,5 +148,10 @@ async function view(bucket: R2Bucket, state: State, frameCount: number) {
     daysLeft: daysLeft(state, frameCount, now),
     inWindow: inWindow(state.schedule, now),
     films,
+    pairing: {
+      open: pairingOpen(state.pairUntil, paired?.record ?? null, now),
+      mac: paired?.record.mac ?? null,
+      at: paired?.record.at ?? null,
+    },
   };
 }

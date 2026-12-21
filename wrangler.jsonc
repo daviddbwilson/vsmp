@@ -10,7 +10,7 @@
     // Placeholder: replace with your own hostname (its zone must be on your Cloudflare account).
     { "pattern": "vsmp.example.com", "custom_domain": true }
   ],
-  // Secrets (wrangler secret put): DEVICE_MAC, DEVICE_TOKEN. Locally: .dev.vars.
+  // Secret (wrangler secret put): DEVICE_TOKEN. Locally: .dev.vars.
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "vsmp" }],
   // Bundle src/page.html as a string and assets/idle.png as an ArrayBuffer.
   "rules": [

@@ -16,7 +16,7 @@ It is three pieces:
   TRMNL's cloud. It works out which frame should be on screen from a weekly schedule, tones and dithers that
   frame to 16 grays, and serves a phone page for steering it.
 - **One R2 bucket** that holds the films (one panel-sized grayscale frame per film second) plus `state.json`
-  (written by the phone) and `wiped.json` (written by the device path).
+  (written by the phone), and `wiped.json` and `paired.json` (written by the device path).
 - **`ingest/vsmp-add`**, one command on your computer that turns a video file into a film in the bucket. For
   every second of film it keeps the sharpest frame, so motion-blurred frames mostly stay off the screen.
 
@@ -40,7 +40,7 @@ on from there. Speed is set as "the whole film takes N scheduled days".
 The quickest route is to let Claude Code (or another coding agent) do it. Clone the repo, open it in the agent,
 and say: **"Read AGENTS.md and set this up for me."** It will ask you for a hostname, a time zone and a film
 file, run the commands, and hand you the few steps only a person can do (logging in to Cloudflare, two dashboard
-settings, and typing the server address into the device). The rest of this README is the same procedure by hand.
+settings, tapping Pair a device on the phone page, and typing the server address into the device). The rest of this README is the same procedure by hand.
 
 ## Set up the server
 
@@ -49,24 +49,25 @@ settings, and typing the server address into the device). The rest of this READM
 3. Copy `vsmp.config.example.json` to `vsmp.config.json` and put your hostname in it, e.g. `vsmp.yourdomain.com`
    (lowercase, no `https://`). The domain must be on your Cloudflare account. Set `"panel"` to `"x"` or `"og"`.
    The file is gitignored.
-4. Set the device secrets:
+4. Set the device secret:
    ```sh
-   npx wrangler secret put DEVICE_MAC     # the X's Wi-Fi MAC, e.g. AA:BB:CC:DD:EE:FF (case doesn't matter)
    npx wrangler secret put DEVICE_TOKEN   # any long random string, e.g. from: openssl rand -hex 24
    ```
-   The device sends its MAC as the `ID` header. If you don't know it, set any placeholder, deploy, point the
-   device at the server, look for `setup from unknown ID …` in `npx wrangler tail`, and set the secret again.
+   The device is given this token when you pair it (below) and sends it on every request after that.
 
-   Don't rotate `DEVICE_TOKEN` without re-entering the server URL on the device afterwards. The firmware only
-   runs setup when it holds no key, so with a stale key every poll gets a 403 and it shows its API-error screen.
+   Don't rotate `DEVICE_TOKEN` without pairing the device again afterwards. The firmware only runs setup when
+   it holds no key, so with a stale key every poll gets a 403 and it shows its API-error screen.
 5. `npm run deploy`. Use this and not `npx wrangler deploy`: it fills your hostname into a local copy of
    `wrangler.jsonc` first. `workers_dev` and `preview_urls` stay off, so the custom domain is the only way in
    and Access can't be bypassed.
 
-**How secure is this?** `/api/setup` gives the token to anyone who sends the right MAC in the `ID` header, and
-image URLs carry the token as `?t=`, so the device routes are effectively protected by the MAC plus an
-unpublished hostname. They expose the film frames and which frame is playing, nothing more; the controls, state
-and preview are behind Access.
+**How secure is this?** `/api/setup`, the route that hands out the token, answers 404 to everyone except
+during a 10-minute pairing window, which you open from the phone page (behind Access). The first device to call
+setup in that window gets the token and the window is used up. The other device routes check the token, and
+image URLs carry it as `?t=`. Those routes expose the film frames and which frame is playing, nothing more; the
+controls, state and preview are behind Access. What is left: someone who happens to be polling `/api/setup` while
+a window is open can get the token before your device does. You would see it, because your own device fails to
+pair and the phone page shows a MAC you don't recognise. The fix is to rotate `DEVICE_TOKEN` and pair again.
 
 ### Cloudflare Access (protects the phone page, control API and preview)
 
@@ -76,8 +77,8 @@ In Zero Trust → Access → Applications:
    Set a long session duration (e.g. 1 month) so the home-screen page rarely asks you to log in again.
 2. Add a second self-hosted application on the same hostname for the device paths, with one policy:
    **Bypass**, include **Everyone**. Paths: `/api/setup`, `/api/display`, `/api/log`, `/frame/*`.
-   These authenticate by the device's `ID` and `Access-Token` headers instead; the more specific paths win
-   over the first application.
+   These authenticate by the device's `Access-Token` header instead (setup by the pairing window); the more
+   specific paths win over the first application.
 
 Check it:
 
@@ -98,21 +99,31 @@ Free plan custom rules can't skip Bot Fight Mode, so turn it off for this zone (
 can keep Super Bot Fight Mode and add a skip rule for the four device paths. Either way, watch Security → Events
 for blocked requests while the device makes its first few polls.
 
-### Point the TRMNL X at the server
+### Pair the TRMNL X with the server
+
+Do this after Cloudflare Access is set up, because the pairing control is on the page Access protects.
+
+First open `https://vsmp.example.com` on your phone, go to Settings and tap **Pair a device**. That opens setup
+for 10 minutes. Then, within that time, point the device at the server.
 
 Open the device's Wi-Fi setup portal, and in its custom/API server field enter `https://vsmp.example.com`
-exactly as in `vsmp.config.json`: lowercase, `https://`, no trailing slash or path. The firmware sends its `ID`/`Access-Token` headers on
+exactly as in `vsmp.config.json`: lowercase, `https://`, no trailing slash or path. The firmware sends its `Access-Token` header on
 image downloads only when the image URL starts with that string (`isSameOrigin` in the firmware's
-`lib/trmnl/src/http_utils.cpp`), and `/frame` needs them.
+`lib/trmnl/src/http_utils.cpp`), and `/frame` needs it.
 
 Changing the server URL clears the device's stored key. On its next wake it calls `/api/setup`, receives
-`DEVICE_TOKEN`, and from then on polls `/api/display`: every 60 s during the schedule, every 15 minutes outside it.
+`DEVICE_TOKEN` because the window is open, and from then on polls `/api/display`: every 60 s during the schedule,
+every 15 minutes outside it. The first device to call in gets the token and the window is used up; the phone page
+then shows that device's MAC and when it paired.
+
+If the device is ever reset, or pointed at another server and back, it has lost its key: tap **Pair a device**
+again, then re-enter the server URL. If the window ran out before the device called in, do the same.
 
 **Power.** Waking every 60 s during the schedule is meant for when the X sits on its dock. On battery, expect it
 to last weeks rather than months.
 
 With BYOS the server never offers firmware updates. To update, point the device back at TRMNL's server for a while
-(this clears the key again), or flash it from <https://trmnl.com/flash>.
+(this clears the key again, so pair it again afterwards), or flash it from <https://trmnl.com/flash>.
 
 ## Add a film
 
@@ -193,20 +204,20 @@ Tone and dither happen in the Worker, so changing the look costs a deploy, not a
 ## Develop
 
 ```sh
-npm test            # vitest: playhead, display, render, control, store
+npm test            # vitest: playhead, display, render, control, store, pairing
 npm run typecheck   # tsc --noEmit
 ```
 
 The render tests also decode each PNG with Pillow to check it independently of our encoder; they need `python3`
 with Pillow (`pip3 install pillow`) and are skipped, with a warning, without it.
 
-Local server: put `DEVICE_MAC=…` and `DEVICE_TOKEN=…` in `.dev.vars`, write a film locally with
+Local server: put `DEVICE_TOKEN=…` in `.dev.vars`, write a film locally with
 `ingest/vsmp-add --no-upload clip.mkv "Test Film"`, copy it into local R2 with
 `npx wrangler r2 object put vsmp/films/<id>/c/0.jpg --file .vsmp-work/r2/films/<id>/c/0.jpg --local` (and so on
-for each file and `meta.json`), then `npm run dev` and call the API with the device headers:
+for each file and `meta.json`), then `npm run dev` and call the API with the device's token:
 
 ```sh
-curl -H "ID: AA:BB:CC:DD:EE:FF" -H "Access-Token: $TOKEN" http://localhost:8787/api/display
+curl -H "Access-Token: $TOKEN" http://localhost:8787/api/display
 ```
 
 Locally, `wrangler dev` rewrites the request host to the custom-domain route, so `image_url` names

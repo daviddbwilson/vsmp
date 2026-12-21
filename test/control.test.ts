@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAction, reduce } from "../src/control";
+import { PAIR_WINDOW_MS } from "../src/pairing";
 import { DEFAULT_STATE, type State } from "../src/playhead";
 
 const now = Date.parse("2026-11-10T12:00:00-08:00");
@@ -42,6 +43,9 @@ describe("reduce", () => {
   it("restart goes back to the first frame", () => {
     expect(reduce(s, { action: "restart" }, 7200, now)).toMatchObject({ filmId: "abc123", anchorPos: 0 });
   });
+  it("pair opens a window and leaves the film where it was", () => {
+    expect(reduce(s, { action: "pair" }, 7200, now)).toMatchObject({ pairUntil: now + PAIR_WINDOW_MS, anchorPos: 100 });
+  });
   it("re-anchors to now", () => {
     expect(reduce(s, { action: "framing", framing: "f" }, 7200, now + 60_000).anchorAt).toBe(now + 60_000);
   });
@@ -50,6 +54,7 @@ describe("reduce", () => {
 describe("parseAction", () => {
   it("accepts valid actions", () => {
     expect(parseAction({ action: "jump", seconds: -60 })).toEqual({ action: "jump", seconds: -60 });
+    expect(parseAction({ action: "pair" })).toEqual({ action: "pair" });
     expect(parseAction({ action: "schedule", days: [4, 2, 2, 3], start: "09:00", end: "18:00" })).toEqual({
       action: "schedule", days: [2, 3, 4], start: "09:00", end: "18:00",
     });

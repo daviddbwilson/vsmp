@@ -53,12 +53,11 @@ and set `CLOUDFLARE_ACCOUNT_ID` for the commands below.
 npx wrangler r2 bucket create vsmp
 printf '{ "hostname": "%s", "panel": "%s" }\n' "<hostname>" "<x or og>" > vsmp.config.json
 openssl rand -hex 24 | npx wrangler secret put DEVICE_TOKEN
-printf %s "<MAC or 00:00:00:00:00:00 for now>" | npx wrangler secret put DEVICE_MAC
 npm run deploy
 ```
 
 If `secret put` says the Worker doesn't exist yet, let it create it, or deploy once first and then set the
-secrets.
+secret.
 
 Check: `curl -s -o /dev/null -w "%{http_code}\n" https://<hostname>/api/display` prints `403`.
 
@@ -83,8 +82,11 @@ Give them these as a short checklist, with the README section for each, and wait
 1. **Cloudflare Access** (README: "Cloudflare Access"): two self-hosted applications on the hostname. One allows
    their email; one bypasses Access for `/api/setup`, `/api/display`, `/api/log` and `/frame/*`.
 2. **Bot Fight Mode** off for the zone on the Free plan (README: "Bot Fight Mode").
-3. **Point the device at the server** (README: "Point the TRMNL X at the server"): in the device's Wi-Fi setup
-   portal, the server field is exactly `https://<hostname>`, lowercase, no trailing slash.
+3. **Pair the device**, in this order (README: "Pair the TRMNL X with the server"):
+   1. Open `https://<hostname>` on their phone, log in, go to Settings and tap **Pair a device**. This opens
+      setup for 10 minutes.
+   2. Then point the device at the server: in the device's Wi-Fi setup portal, the server field is exactly
+      `https://<hostname>`, lowercase, no trailing slash.
 
 Then check Access from your side; the first three must not print `200`, the last two must print `403`:
 
@@ -95,12 +97,15 @@ curl -s -o /dev/null -w "%{http_code}\n" $H/frame/idle
 curl -s -o /dev/null -w "%{http_code}\n" $H/api/display
 ```
 
-### 6. The device's MAC
+### 6. Check the device paired
 
-If the MAC was a placeholder, run `npx wrangler tail` while the device wakes. It logs
-`setup from unknown ID AA:BB:…`. Set that as `DEVICE_MAC` (step 3's command; no redeploy needed) and have the
-person restart the device. The tail should then show `/api/setup` once and `/api/display` every minute or every
-15 minutes. The screen shows the idle picture until a film is chosen.
+Run `npx wrangler tail` while the device wakes. It should show `/api/setup` once and then `/api/display` every
+minute or every 15 minutes, and the phone page shows the device's MAC under Settings. The screen shows the idle
+picture until a film is chosen.
+
+If the tail logs `setup refused for ID …`, the device called in when no pairing window was open (not tapped yet,
+more than 10 minutes ago, or already used). Have the person tap **Pair a device** again and then re-enter the
+server URL on the device. You never need the MAC yourself.
 
 ### 7. The film
 
@@ -142,7 +147,9 @@ Report anything you had to change back to the repo's owner so the fix lands upst
 
 | Symptom | Likely cause |
 | --- | --- |
-| Device shows an API error, tail shows 403 on `/api/display` | `DEVICE_TOKEN` changed after setup, or the MAC is wrong. Fix the secret, then re-enter the server URL on the device. |
+| Device shows an API error, tail shows 403 on `/api/display` | `DEVICE_TOKEN` changed after the device paired. The person taps **Pair a device** on the phone page, then re-enters the server URL on the device. |
+| Tail shows `setup refused for ID …` and 404 on `/api/setup` | No pairing window was open when the device called in. Same fix: **Pair a device**, then re-enter the server URL. |
+| Phone page shows a MAC the person doesn't recognise, and their device didn't pair | Something else called setup during the window. Rotate `DEVICE_TOKEN` (step 3's command) and pair again. |
 | Tail shows nothing at all | Bot Fight Mode is challenging the device, or Access has no bypass for the device paths. Check Security → Events. |
 | Phone page loads without a login | The Access application is missing or on the wrong hostname. |
 | Film not in the list | The upload has not finished; `meta.json` goes up last. Run `vsmp-add` again. |

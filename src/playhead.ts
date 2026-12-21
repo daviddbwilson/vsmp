@@ -11,6 +11,7 @@ export type State = {
   schedule: Schedule;
   wipeGen: number;
   positions?: Record<string, number>; // where each other film was left, in film seconds, by film id
+  pairUntil?: number; // epoch ms; /api/setup is open until then, for one device (see pairing.ts)
 };
 
 export const DEFAULT_STATE: State = {
