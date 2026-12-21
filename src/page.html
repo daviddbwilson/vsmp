@@ -38,7 +38,6 @@
   #play { width: 100%; min-height: 56px; margin-top: .9rem; font-size: 1.1rem; font-weight: 600; }
   .skip { margin-top: .5rem; }
   .skip button { min-height: 44px; font-size: .95rem; padding: .3rem .2rem; white-space: nowrap; }
-  .skip .gap { flex: 0 0 .4rem; }
   .film img { border-radius: 0; }
   .film { display: flex; align-items: center; gap: .75rem; width: 100%; text-align: left; padding: .5rem; margin-bottom: .5rem; }
   .film img { width: 72px; aspect-ratio: 16 / 9; object-fit: cover; background: #000; flex: none; }
@@ -73,7 +72,6 @@
 <div class="row skip" role="group" aria-label="Skip through the film">
   <button id="restart" aria-label="Back to the first frame">⇤ Start</button>
   <button data-jump="-600" aria-label="Back 10 minutes">‹‹ 10m</button><button data-jump="-60" aria-label="Back 1 minute">‹ 1m</button>
-  <span class="gap"></span>
   <button data-jump="60" aria-label="Forward 1 minute">1m ›</button><button data-jump="600" aria-label="Forward 10 minutes">10m ››</button>
 </div>
 

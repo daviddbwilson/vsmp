@@ -34,3 +34,4 @@ His stated feedback on the first mock, 20 Dec 2026:
 - Call it dithering, not shading.
 - Restart belongs near the top with the skip controls.
 - Liked dark mode.
+- Skip row (20 Dec 2026): the gap that split back from forward looked ugly; the five buttons are evenly spaced.
