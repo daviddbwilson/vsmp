@@ -1,0 +1,34 @@
+# Optional: deploy from GitHub instead of from your own machine.
+# Runs when you push to the `production` branch (or start it by hand under Actions). It does nothing useful until
+# the three secrets named below exist in the repository's settings; see "Deploy from GitHub" in the README.
+name: Deploy
+on:
+  push:
+    branches: [production]
+  workflow_dispatch:
+concurrency: deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # A secret, not a variable, so GitHub masks the hostname in the public run log.
+          VSMP_HOSTNAME: ${{ secrets.VSMP_HOSTNAME }}
+          VSMP_PANEL: ${{ vars.VSMP_PANEL }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$VSMP_HOSTNAME" ]; then
+            echo "Deploy secrets are not set. See 'Deploy from GitHub' in the README."
+            exit 1
+          fi
+          npm run deploy

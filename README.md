@@ -125,6 +125,23 @@ to last weeks rather than months.
 With BYOS the server never offers firmware updates. To update, point the device back at TRMNL's server for a while
 (this clears the key again, so pair it again afterwards), or flash it from <https://trmnl.com/flash>.
 
+## Deploy from GitHub (optional)
+
+`npm run deploy` from your own machine is all you need. If you would rather deploy by pushing, the repo includes
+a workflow (`.github/workflows/deploy.yml`) that runs the tests and then `npm run deploy` whenever the
+`production` branch is pushed.
+
+Set it up once, in the repository's Settings → Secrets and variables → Actions:
+
+- Secret `CLOUDFLARE_API_TOKEN`: a Cloudflare API token made from the "Edit Cloudflare Workers" template, limited
+  to your account and the zone your hostname is on.
+- Secret `CLOUDFLARE_ACCOUNT_ID`: your account ID, from the Cloudflare dashboard's Workers overview.
+- Secret `VSMP_HOSTNAME`: the hostname from `vsmp.config.json`. It is a secret so that it is masked in run logs.
+- Variable `VSMP_PANEL` (optional): `og` for a TRMNL OG; leave it unset for an X.
+
+Then deploy with `git push origin main:production`. `DEVICE_TOKEN` stays where it is, as a secret on the Worker;
+the workflow never sees it.
+
 ## Add a film
 
 ```sh
