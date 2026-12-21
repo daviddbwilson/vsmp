@@ -36,3 +36,4 @@ His stated feedback on the first mock, 20 Dec 2026:
 - Liked dark mode.
 - Skip row (20 Dec 2026): the gap that split back from forward looked ugly; the five buttons are evenly spaced.
 - Pause button (20 Dec 2026): a filled Pause read as a status ("this is paused"). Filled means selected or on; actions are outlined. Pause/Play is outlined, with a heavier border as the main control.
+- Pause removed (20 Dec 2026): "this doesn't need it". The page has no Pause. A Resume button appears only if the film is already paused, so that state is never a dead end. To stop the film for a while, untick the days in Settings.

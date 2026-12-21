@@ -180,7 +180,7 @@ At the top is the frame currently on the device, cropped to the picture, with a 
 the position, and an estimate of when the film will finish (a day and an approximate hour, worked out from the
 schedule). Under that:
 
-- **Pause** (or **Play**).
+- There is no Pause. To stop the film for a while, untick the days under Settings. If the film is ever paused, a **Resume** button appears here.
 - A skip row: back to the start, and ±1 and ±10 minutes.
 - The film list. Each film shows a thumbnail and its own place; tap one to switch to it.
 - **Settings**, closed until you tap it: speed (3, 6, 13 or 39 scheduled days for the whole film, with a line
