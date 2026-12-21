@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_STATE, type State } from "../src/playhead";
-import { applyControl, loadPlayhead, normalizeState, readPaired, writePaired } from "../src/store";
+import { applyControl, ensurePaired, loadPlayhead, normalizeState, readPaired, writePaired } from "../src/store";
 
 const now = Date.parse("2026-11-10T12:00:00-08:00");
 const s: State = { ...DEFAULT_STATE, filmId: "abc123", anchorAt: now, anchorPos: 100 };
@@ -17,6 +17,9 @@ function fakeBucket(objects: Record<string, string>, beforePut: () => void = () 
       if (!(key in objects)) return null;
       const body = objects[key];
       return { etag: etags[key], json: async () => JSON.parse(body) };
+    },
+    async head(key: string) {
+      return key in objects ? { etag: etags[key] } : null;
     },
     async put(key: string, value: string, opts: { onlyIf?: { etagMatches: string } }) {
       beforePut();
@@ -65,16 +68,22 @@ describe("applyControl", () => {
   });
 });
 
-describe("writePaired", () => {
+describe("paired.json", () => {
   const first = { mac: "AA:BB:CC:DD:EE:FF", at: now, window: now + 1 };
-  it("creates paired.json, then only replaces the copy that was read", async () => {
+  it("ensurePaired creates a placeholder and never overwrites", async () => {
     const f = fakeBucket({});
-    expect(await readPaired(f.bucket)).toBeNull();
-    expect(await writePaired(f.bucket, first, null)).toBe(true);
-    const read = await readPaired(f.bucket);
-    expect(read?.record).toEqual(first);
-    f.write("paired.json", JSON.stringify({ ...first, mac: "other" }));
-    expect(await writePaired(f.bucket, { ...first, window: now + 2 }, read!.etag)).toBe(false);
-    expect(JSON.parse(f.objects["paired.json"]).mac).toBe("other");
+    await ensurePaired(f.bucket);
+    expect((await readPaired(f.bucket))?.record).toEqual({ mac: null, at: null, window: 0 });
+    f.write("paired.json", JSON.stringify(first));
+    await ensurePaired(f.bucket);
+    expect((await readPaired(f.bucket))?.record).toEqual(first);
+  });
+  it("writePaired only replaces the copy that was read", async () => {
+    const f = fakeBucket({});
+    await ensurePaired(f.bucket);
+    const read = (await readPaired(f.bucket))!;
+    expect(await writePaired(f.bucket, first, read.etag)).toBe(true);
+    expect(await writePaired(f.bucket, { ...first, mac: "other" }, read.etag)).toBe(false);
+    expect(JSON.parse(f.objects["paired.json"])).toEqual(first);
   });
 });

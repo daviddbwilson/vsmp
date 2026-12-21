@@ -1,5 +1,5 @@
 import { FILM_ID, reduce, type Action } from "./control";
-import type { Paired } from "./pairing";
+import { NOT_PAIRED, type Paired } from "./pairing";
 import { DEFAULT_STATE, validZone, type State } from "./playhead";
 
 export type Meta = { title: string; frameCount: number };
@@ -34,16 +34,21 @@ export async function writeWipedGen(bucket: R2Bucket, gen: number): Promise<void
   await bucket.put("wiped.json", JSON.stringify({ gen }));
 }
 
-// paired.json is written only by /api/setup. The put is conditional on the copy that was read, so two setup
-// calls in one window can't both succeed. The very first pairing (no paired.json yet) is unconditional.
+// /api/setup writes paired.json conditionally on the copy it read, so two setup calls in one window can't both
+// succeed. That needs the object to exist, so the phone's pair action creates a placeholder first.
+export async function ensurePaired(bucket: R2Bucket): Promise<void> {
+  if (await bucket.head("paired.json")) return;
+  await bucket.put("paired.json", JSON.stringify(NOT_PAIRED), { httpMetadata: { contentType: "application/json" } });
+}
+
 export async function readPaired(bucket: R2Bucket): Promise<{ record: Paired; etag: string } | null> {
   const obj = await bucket.get("paired.json");
   return obj ? { record: await obj.json<Paired>(), etag: obj.etag } : null;
 }
 
-export async function writePaired(bucket: R2Bucket, record: Paired, etag: string | null): Promise<boolean> {
+export async function writePaired(bucket: R2Bucket, record: Paired, etag: string): Promise<boolean> {
   const put = await bucket.put("paired.json", JSON.stringify(record), {
-    ...(etag ? { onlyIf: { etagMatches: etag } } : {}),
+    onlyIf: { etagMatches: etag },
     httpMetadata: { contentType: "application/json" },
   });
   return !!put;

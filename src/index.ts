@@ -3,10 +3,10 @@ import idleXPng from "../assets/idle.png";
 import idleOgPng from "../assets/idle-og.png";
 import { FILM_ID_PATTERN, parseAction } from "./control";
 import { currentFrame, displayResponse, type Frame } from "./display";
-import { pairingOpen, setupResponse } from "./pairing";
+import { pairingOpen, SETUP_CLOSED, setupResponse } from "./pairing";
 import { daysLeft, inWindow, position, type State } from "./playhead";
 import { render } from "./render";
-import { applyControl, listFilms, loadPlayhead, normalizeState, readMeta, readPaired, readWipedGen, writePaired, writeWipedGen } from "./store";
+import { applyControl, ensurePaired, listFilms, loadPlayhead, normalizeState, readMeta, readPaired, readWipedGen, writePaired, writeWipedGen } from "./store";
 
 interface Env {
   BUCKET: R2Bucket;
@@ -47,10 +47,11 @@ export default {
       const obj = await env.BUCKET.get("state.json");
       const { pairUntil } = normalizeState(obj ? await obj.json<Partial<State>>() : {});
       const found = pairUntil !== undefined && now < pairUntil ? await readPaired(env.BUCKET) : null;
-      const res = setupResponse({ pairUntil, paired: found?.record ?? null, now, id, token: env.DEVICE_TOKEN });
-      if (res.paired && (await writePaired(env.BUCKET, res.paired, found?.etag ?? null))) return json(res.body);
-      console.log("setup refused for ID", id);
-      return json({ status: 404 }, 404);
+      let res = setupResponse({ pairUntil, paired: found?.record ?? null, now, id, token: env.DEVICE_TOKEN });
+      // Send the token only if this call's record was the one stored.
+      if (res.paired && !(found && (await writePaired(env.BUCKET, res.paired, found.etag)))) res = SETUP_CLOSED;
+      if (res.status !== 200) console.log("setup refused for ID", id);
+      return json(res.body, res.status);
     }
     if (route === "GET /api/display") {
       if (!isDevice(req, env)) return forbidden();
@@ -109,6 +110,8 @@ export default {
       const action = parseAction(await req.json().catch(() => null));
       if (typeof action === "string") return json({ error: action }, 400);
       if (action.action === "film" && !(await readMeta(env.BUCKET, action.id))) return json({ error: "no such film" }, 404);
+      // The phone path creates paired.json so the setup path always has an etag to make its write conditional.
+      if (action.action === "pair") await ensurePaired(env.BUCKET);
       if (!(await applyControl(env.BUCKET, action, Date.now()))) return json({ error: "busy, try again" }, 409);
       const { state, frameCount } = await loadPlayhead(env.BUCKET);
       return json(await view(env.BUCKET, state, frameCount));
