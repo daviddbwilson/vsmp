@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { reduce } from "../src/control";
-import { DEFAULT_STATE, daysLeft, inWindow, position, reanchor, scheduledSeconds, type State } from "../src/playhead";
+import { DEFAULT_STATE, daysLeft, finishAt, inWindow, position, reanchor, scheduledSeconds, type State } from "../src/playhead";
 
 const T = (iso: string) => Date.parse(iso);
 const S = DEFAULT_STATE.schedule; // America/Los_Angeles, Tue–Thu 09:00–18:00
@@ -104,5 +104,47 @@ describe("re-anchoring keeps the frame", () => {
     const next = reduce(s, { action: "film", id: "zzz999" }, film, now);
     expect(position(next, 3600, now)).toBe(0);
     expect(next.officeDays).toBe(s.officeDays);
+  });
+});
+
+describe("finishAt", () => {
+  // A state at `now` with this many scheduled hours of the film still to play.
+  const hoursLeft = (now: number, hours: number, over: Partial<State> = {}) =>
+    anchored({ anchorAt: now, anchorPos: film - (film / (13 * 9)) * hours, ...over });
+  const near = (got: number | null, iso: string) => expect(Math.abs((got ?? 0) - T(iso))).toBeLessThan(1000);
+
+  it("later in the same window", () => {
+    const now = T("2026-11-10T10:00:00-08:00");
+    near(finishAt(hoursLeft(now, 2), film, now), "2026-11-10T12:00:00-08:00");
+  });
+
+  it("on a later scheduled day, across unscheduled days", () => {
+    const now = T("2026-11-12T17:00:00-08:00"); // Thu: one hour left today, the next is Tue 09–10
+    const s = hoursLeft(now, 2);
+    near(finishAt(s, film, now), "2026-11-17T10:00:00-08:00");
+    expect(position(s, film, finishAt(s, film, now)!)).toBeCloseTo(film, 3);
+  });
+
+  it("counts from the next window when asked outside one", () => {
+    const now = T("2026-11-13T12:00:00-08:00"); // Friday
+    near(finishAt(hoursLeft(now, 2), film, now), "2026-11-17T11:00:00-08:00");
+  });
+
+  it("is null when paused, finished, without a film, or with no speed", () => {
+    const now = T("2026-11-10T10:00:00-08:00");
+    expect(finishAt(hoursLeft(now, 2, { paused: true }), film, now)).toBeNull();
+    expect(finishAt(anchored({ anchorAt: now, anchorPos: film }), film, now)).toBeNull();
+    expect(finishAt(hoursLeft(now, 2, { filmId: null }), 0, now)).toBeNull();
+    expect(finishAt(hoursLeft(now, 2, { officeDays: 0 }), film, now)).toBeNull();
+  });
+
+  it("is null when the end is more than 400 days away", () => {
+    const now = T("2026-11-10T10:00:00-08:00");
+    expect(finishAt(anchored({ anchorAt: now, officeDays: 1000 }), film, now)).toBeNull();
+  });
+
+  it("lands at the right wall-clock time across a DST change", () => {
+    const now = T("2026-03-05T17:00:00-08:00"); // Thu in PST; clocks go forward on Sun 8 Mar
+    near(finishAt(hoursLeft(now, 2), film, now), "2026-03-10T10:00:00-07:00");
   });
 });

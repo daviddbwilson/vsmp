@@ -127,3 +127,24 @@ export function reanchor(state: State, duration: number, now: number): State {
 export function daysLeft(state: State, duration: number, now: number): number {
   return duration === 0 ? 0 : (state.officeDays * (duration - position(state, duration, now))) / duration;
 }
+
+// The instant at which the film reaches its end if nothing changes, or null if it never will as things stand
+// (paused, no film, already at the end, no scheduled time) or not within 400 days.
+export function finishAt(state: State, duration: number, now: number): number | null {
+  const s = state.schedule;
+  const r = state.paused ? 0 : rate(duration, state.officeDays, s);
+  if (!state.filmId || duration <= 0 || r === 0) return null;
+  let left = ((duration - position(state, duration, now)) / r) * 1000; // scheduled ms still to play
+  if (left <= 0) return null;
+  const startMin = minutes(s.start);
+  const endMin = minutes(s.end);
+  const firstDay = Math.floor(localAsUtc(now, s.tz) / DAY_MS) * DAY_MS;
+  for (let day = firstDay; day <= firstDay + 400 * DAY_MS; day += DAY_MS) {
+    if (!s.days.includes(new Date(day).getUTCDay())) continue;
+    const from = Math.max(now, zonedToUtc(day + startMin * 60_000, s.tz));
+    const open = Math.max(0, zonedToUtc(day + endMin * 60_000, s.tz) - from);
+    if (left <= open) return Math.round(from + left);
+    left -= open;
+  }
+  return null;
+}

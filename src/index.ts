@@ -4,7 +4,7 @@ import idleOgPng from "../assets/idle-og.png";
 import { FILM_ID_PATTERN, parseAction } from "./control";
 import { currentFrame, displayResponse, type Frame } from "./display";
 import { pairingOpen, SETUP_CLOSED, setupResponse } from "./pairing";
-import { daysLeft, inWindow, position, type State } from "./playhead";
+import { daysLeft, finishAt, inWindow, position, type State } from "./playhead";
 import { render } from "./render";
 import { applyControl, ensurePaired, listFilms, loadPlayhead, normalizeState, readMeta, readPaired, readWipedGen, writePaired, writeWipedGen } from "./store";
 
@@ -17,6 +17,7 @@ interface Env {
 // The picture shown before a film is chosen has to match the panel's size.
 const idleFor = (env: Env) => (env.PANEL === "og" ? idleOgPng : idleXPng);
 
+const THUMB_ROUTE = new RegExp(`^/thumb/(${FILM_ID_PATTERN})$`);
 const FRAME_ROUTE = new RegExp(`^/frame/(${FILM_ID_PATTERN})/([cf])/(\\d+)$`);
 
 const json = (body: unknown, status = 200) =>
@@ -98,6 +99,17 @@ export default {
       const f = currentFrame(state, frameCount, Date.now());
       return f ? frameResponse(env.BUCKET, f) : image(idleFor(env), "image/png");
     }
+    // Film list thumbnails: the frame `p` minutes into a film, at full size.
+    const thumb = req.method === "GET" ? url.pathname.match(THUMB_ROUTE) : null;
+    if (thumb) {
+      const [meta, { state }] = await Promise.all([readMeta(env.BUCKET, thumb[1]), loadPlayhead(env.BUCKET)]);
+      if (!meta || !(meta.frameCount > 0)) return new Response("no such film", { status: 404 });
+      const p = url.searchParams.get("p") ?? "1";
+      const i = Math.min((/^\d{1,6}$/.test(p) ? Number(p) : 1) * 60, meta.frameCount - 1);
+      const res = await frameResponse(env.BUCKET, { id: thumb[1], framing: "c", i, dither: state.dither });
+      if (res.ok) res.headers.set("Cache-Control", "private, max-age=86400");
+      return res;
+    }
     if (route === "GET /api/state") {
       const { state, frameCount } = await loadPlayhead(env.BUCKET);
       return json(await view(env.BUCKET, state, frameCount));
@@ -143,14 +155,16 @@ async function frameResponse(bucket: R2Bucket, f: Frame): Promise<Response> {
 async function view(bucket: R2Bucket, state: State, frameCount: number) {
   const now = Date.now();
   const [films, paired] = await Promise.all([listFilms(bucket), readPaired(bucket)]);
+  const live = position(state, frameCount, now);
   return {
     state,
     title: films.find((f) => f.id === state.filmId)?.title ?? null,
-    position: position(state, frameCount, now),
+    position: live,
     duration: frameCount,
     daysLeft: daysLeft(state, frameCount, now),
+    finishAt: finishAt(state, frameCount, now),
     inWindow: inWindow(state.schedule, now),
-    films,
+    films: films.map((f) => ({ ...f, position: f.id === state.filmId ? live : (state.positions?.[f.id] ?? 0) })),
     pairing: {
       open: pairingOpen(state.pairUntil, paired?.record ?? null, now),
       mac: paired?.record.mac ?? null,

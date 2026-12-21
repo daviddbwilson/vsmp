@@ -9,79 +9,122 @@
 <link rel="icon" href="data:,">
 <title>Very Slow Movie</title>
 <style>
-  :root { color-scheme: light dark; --fg: #111; --bg: #fff; --muted: #666; --line: #ccc; --on: #111; --on-fg: #fff; --err: #c00; }
-  @media (prefers-color-scheme: dark) { :root { --fg: #eee; --bg: #111; --muted: #999; --line: #444; --on: #eee; --on-fg: #111; --err: #ff7b72; } }
-  * { box-sizing: border-box; }
-  body { margin: 0 auto; max-width: 32rem; padding: 1rem 1rem 3rem; font: 17px/1.4 system-ui, -apple-system, sans-serif; color: var(--fg); background: var(--bg); }
-  img { display: block; width: 100%; aspect-ratio: 4 / 3; background: #888; border: 1px solid var(--line); }
-  h1 { font-size: 1.3rem; margin: .8rem 0 .2rem; }
-  h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 1.4rem 0 .4rem; }
+  :root { color-scheme: light dark; --fg: #111; --bg: #fff; --muted: #6b6b6b; --line: #d4d4d4; --fill: #f3f3f3; --on: #111; --on-fg: #fff; --err: #b00020; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #ededed; --bg: #0f0f0f; --muted: #9a9a9a; --line: #3a3a3a; --fill: #1c1c1c; --on: #ededed; --on-fg: #111; --err: #ff7b72; } }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0 auto; max-width: 32rem; font: 17px/1.4 system-ui, -apple-system, sans-serif; color: var(--fg); background: var(--bg);
+    padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(3rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+  .frame { overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
+  .frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .bar { height: 3px; background: var(--line); margin-top: .5rem; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--fg); transform-origin: left; }
+  h1 { font-size: 1.45rem; line-height: 1.15; margin: .9rem 0 .15rem; text-wrap: balance; }
+  h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; margin: 1.6rem 0 .5rem; }
+  .muted { color: var(--muted); }
+  .num { font-variant-numeric: tabular-nums; }
+  #note { min-height: 1.4em; margin-top: .3rem; font-size: .9rem; color: var(--muted); }
+  #note.err { color: var(--err); }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   fieldset:disabled { opacity: .5; }
-  .muted { color: var(--muted); }
-  .row { display: flex; gap: .5rem; flex-wrap: wrap; }
-  .row > * { flex: 1 1 0; }
-  button { min-height: 44px; padding: .4rem .6rem; font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 8px; touch-action: manipulation; }
-  button[aria-pressed=true] { background: var(--on); color: var(--on-fg); border-color: var(--on); }
-  button small { display: block; font-size: .75rem; opacity: .75; }
-  #films button { display: block; width: 100%; text-align: left; margin-bottom: .4rem; }
-  label.day { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; font-size: .85rem; }
-  label.day input { width: 24px; height: 24px; }
-  input[type=time] { font: inherit; min-height: 44px; padding: 0 .4rem; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 8px; }
-  #err { color: var(--err); min-height: 1.4em; }
+  .row { display: flex; gap: .5rem; }
+  .row > * { flex: 1 1 0; min-width: 0; }
+  button, summary { touch-action: manipulation; }
+  button { min-height: 48px; padding: .4rem .5rem; font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 10px; transition: transform .08s ease-out, background-color .12s; }
+  button:active { transform: scale(.97); background: var(--fill); }
+  button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  button[aria-pressed=true], button.primary { background: var(--on); color: var(--on-fg); border-color: var(--on); }
+  button small { display: block; font-size: .72rem; opacity: .7; white-space: nowrap; }
+  #speeds button { font-size: .95rem; white-space: nowrap; padding: .5rem .2rem; }
+  #play { width: 100%; min-height: 56px; margin-top: .9rem; font-size: 1.1rem; font-weight: 600; }
+  .skip { margin-top: .5rem; }
+  .skip button { min-height: 44px; font-size: .95rem; padding: .3rem .2rem; white-space: nowrap; }
+  .skip .gap { flex: 0 0 .4rem; }
+  .film img { border-radius: 0; }
+  .film { display: flex; align-items: center; gap: .75rem; width: 100%; text-align: left; padding: .5rem; margin-bottom: .5rem; }
+  .film img { width: 72px; aspect-ratio: 16 / 9; object-fit: cover; background: #000; flex: none; }
+  .film b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .film span { display: block; font-size: .85rem; opacity: .75; }
+  .film div { min-width: 0; flex: 1; }
+  .film[aria-pressed=true]::after { content: "On screen"; font-size: .72rem; opacity: .8; flex: none; padding-right: .3rem; }
+  details { margin-top: 1.8rem; border-top: 1px solid var(--line); }
+  summary { list-style: none; display: flex; justify-content: space-between; align-items: center; min-height: 52px; font-weight: 600; cursor: pointer; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "＋"; color: var(--muted); }
+  details[open] summary::after { content: "−"; }
+  details h2:first-of-type { margin-top: .4rem; }
+  #look h2 { margin-top: 1.6rem; }
+  #look { display: flow-root; }
+  .days button { min-height: 44px; padding: 0; font-size: .85rem; }
+  input[type=time] { font: inherit; min-height: 48px; padding: 0 .5rem; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 10px; }
+  .hint { font-size: .85rem; color: var(--muted); margin-top: .45rem; }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active { transform: none; } }
 </style>
 </head>
 <body>
-<img id="preview" alt="Frame on the display">
+<div class="frame" id="frame"><img id="preview" alt="Frame on the display"></div>
+<div class="bar" aria-hidden="true"><i id="progress" style="transform:scaleX(0)"></i></div>
 <h1 id="title">…</h1>
-<div id="where" class="muted"></div>
-<div id="left" class="muted"></div>
-<div id="err" aria-live="polite"></div>
+<div id="where" class="muted num"></div>
+<div id="finish" class="muted"></div>
+<div id="note" aria-live="polite"></div>
 
 <fieldset id="controls" disabled>
-<div class="row"><button id="play">Pause</button></div>
-
-<h2>Jump</h2>
-<div class="row">
-  <button data-jump="-600">−10m</button><button data-jump="-60">−1m</button>
-  <button data-jump="60">+1m</button><button data-jump="600">+10m</button>
+<button id="play" class="primary">Pause</button>
+<div class="row skip" role="group" aria-label="Skip through the film">
+  <button id="restart" aria-label="Back to the first frame">⇤ Start</button>
+  <button data-jump="-600" aria-label="Back 10 minutes">‹‹ 10m</button><button data-jump="-60" aria-label="Back 1 minute">‹ 1m</button>
+  <span class="gap"></span>
+  <button data-jump="60" aria-label="Forward 1 minute">1m ›</button><button data-jump="600" aria-label="Forward 10 minutes">10m ››</button>
 </div>
 
-<h2>Speed: whole film takes</h2>
-<div class="row" id="speeds"></div>
-
-<h2>Framing</h2>
-<div class="row"><button data-framing="c">Letterbox</button><button data-framing="f">Fill</button></div>
-
-<h2>Dither</h2>
-<div class="row"><button data-dither="s">Server</button><button data-dither="d">Device</button></div>
-
-<h2>Film</h2>
+<h2>Films</h2>
 <div id="films"></div>
-<div class="row" style="margin-top:.6rem"><button id="restart">Start this film again</button></div>
 
-<h2>Schedule</h2>
-<div class="row" id="days"></div>
-<div class="row" style="margin-top:.6rem">
+<details id="settings">
+<summary>Settings</summary>
+
+<h2>Speed: the whole film takes</h2>
+<div class="row" id="speeds"></div>
+<div class="hint" id="pace"></div>
+
+<h2>Plays on</h2>
+<div class="row days" id="days"></div>
+<div class="row" style="margin-top:.5rem">
   <input type="time" id="start" aria-label="Start"><input type="time" id="end" aria-label="End">
-  <button id="save">Save</button>
+  <button id="save" class="primary" style="display:none">Save</button>
 </div>
-<div id="tz" class="muted"></div>
-<div class="row" id="tzrow" style="display:none;margin-top:.6rem"><button id="usetz"></button></div>
+<div class="hint" id="tz"></div>
+<div class="row" id="tzrow" style="display:none;margin-top:.5rem"><button id="usetz"></button></div>
 
-<h2>Display</h2>
-<div class="row"><button id="wipe">Clear ghosting</button></div>
+<div id="look">
+<h2>Dithering</h2>
+<div class="row"><button data-dither="s">Server<small>dithered before sending</small></button><button data-dither="d">Device<small>dithered by the screen</small></button></div>
+</div>
+
+<h2>Screen</h2>
+<div class="row"><button id="wipe">Clear ghosting</button><button id="pair">Pair a device</button></div>
+<div class="hint" id="paired"></div>
+</details>
 </fieldset>
 
 <script>
 const $ = (id) => document.getElementById(id);
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DAYS = ["S", "M", "T", "W", "T", "F", "S"];
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const SPEEDS = [3, 6, 13, 39];
-let view = null;
 const PHONE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-let scheduleDirty = false;
-let sent = 0; // sequence number of the latest request
-let drawn = 0; // sequence number of the response on screen
+let view = null;
+let draft = null; // unsaved schedule edits: { days, start, end }
+let sent = 0;
+let drawn = 0;
+let noteTimer = 0;
+
+function note(text, isError) {
+  clearTimeout(noteTimer);
+  $("note").textContent = text;
+  $("note").className = isError ? "err" : "";
+  if (text && !isError) noteTimer = setTimeout(() => ($("note").textContent = ""), 6000);
+}
 
 // Returns true if the server accepted the request. An expired Access session answers with a redirect to the
 // login page: reload to go through it. A network error just waits for the next poll.
@@ -94,16 +137,17 @@ async function call(path, body) {
       ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
     });
   } catch {
-    $("err").textContent = "Offline — retrying";
+    note("Offline. Retrying…", true);
     return false;
   }
   const isJson = (res.headers.get("Content-Type") || "").startsWith("application/json");
   if (res.type === "opaqueredirect" || (!isJson && res.status < 400)) { location.reload(); return false; }
   const data = isJson ? await res.json() : { error: `Server error ${res.status}` };
-  if (!res.ok) { $("err").textContent = data.error || `Error ${res.status}`; return false; }
-  if (seq < drawn) return true; // a newer response is already on screen
+  if (!res.ok) { note(data.error || `Error ${res.status}`, true); return false; }
+  if (seq < drawn) return true;
   drawn = seq;
-  $("err").textContent = "";
+  if (body) note(data.inWindow ? "Sent. On the screen within a minute." : "Sent. On the screen within 15 minutes.");
+  else if ($("note").className) note("");
   view = data;
   draw();
   return true;
@@ -124,41 +168,97 @@ function toggle(label, pressed, onclick) {
   return b;
 }
 
+// "Thursday 24 December, around 3 pm" in the schedule's time zone.
+function finishText(at, tz) {
+  const d = new Date(at);
+  const day = new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "short", day: "numeric", month: "short" }).format(d);
+  const hour = new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: "numeric" }).format(new Date(Math.round(at / 3_600_000) * 3_600_000));
+  return `${day}, around ${hour}`;
+}
+
+// The device shows black bars above and below a wide film. Hide them here so the picture fills the frame.
+$("preview").onload = () => {
+  const img = $("preview"), c = document.createElement("canvas");
+  c.width = 32; c.height = 96;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  let top = 0, bottom = 95;
+  try {
+    g.drawImage(img, 0, 0, 32, 96);
+    const lit = (y) => g.getImageData(0, y, 32, 1).data.some((v, i) => i % 4 === 0 && v > 24);
+    while (top < 40 && !lit(top)) top++;
+    while (bottom > 55 && !lit(bottom)) bottom--;
+  } catch { return; }
+  const kept = (bottom - top + 1) / 96;
+  $("frame").style.aspectRatio = `4 / ${3 * kept}`;
+  img.style.objectPosition = `50% ${top + 95 - bottom ? (top / (top + 95 - bottom)) * 100 : 50}%`;
+};
+
 function draw() {
-  const { state, title, position, duration, daysLeft, inWindow, films } = view;
+  const { state, title, position, duration, daysLeft, inWindow, films, finishAt } = view;
   const key = `${state.filmId}-${Math.floor(position)}-${state.framing}${state.dither}`;
   if ($("preview").dataset.key !== key) { $("preview").dataset.key = key; $("preview").src = "/preview?k=" + encodeURIComponent(key); }
-  $("title").textContent = title || "No film selected";
-  $("where").textContent = title ? `${hms(position)} of ${hms(duration)}` + (state.paused ? " · paused" : inWindow ? "" : " · outside schedule, holding") : "";
-  $("left").textContent = title ? `${daysLeft.toFixed(1)} scheduled days left` : "";
+  $("title").textContent = title || "No film chosen";
+  $("progress").style.transform = `scaleX(${duration ? position / duration : 0})`;
+  const status = state.paused ? "Paused" : inWindow ? "Playing" : "Holding until the next scheduled day";
+  $("where").textContent = title ? `${hms(position)} of ${hms(duration)} · ${status}` : "Pick a film below.";
+  $("finish").textContent = !title ? "" : position >= duration ? "Finished." : state.paused ? "" :
+    finishAt ? `Finishes ${finishText(finishAt, state.schedule.tz)}` : `${daysLeft.toFixed(1)} playing days left`;
   $("play").textContent = state.paused ? "Play" : "Pause";
+
+  $("films").replaceChildren(...films.map((f) => {
+    const on = f.id === state.filmId;
+    const b = toggle("", on, () => !on && act("film", { id: f.id }));
+    b.className = "film";
+    const at = on ? position : f.position || 0;
+    const img = document.createElement("img");
+    img.alt = "";
+    img.loading = "lazy";
+    img.src = `/thumb/${f.id}?p=${Math.floor(Math.max(at, 60) / 60)}`; // a film not yet started shows a frame a minute in, not its black first frame
+    const text = document.createElement("div");
+    const name = document.createElement("b");
+    name.textContent = f.title;
+    const sub = document.createElement("span");
+    sub.className = "num";
+    sub.textContent = at > 0 ? `${hms(at)} of ${hms(f.frameCount)}` : `Not started · ${hms(f.frameCount)}`;
+    text.append(name, sub);
+    b.append(img, text);
+    return b;
+  }));
+  if (!films.length) $("films").innerHTML = '<div class="muted">No films yet. Add one with ingest/vsmp-add.</div>';
 
   const perWeek = state.schedule.days.length || 1;
   $("speeds").replaceChildren(...SPEEDS.map((n) => {
     const wk = Math.round(n / perWeek);
-    return toggle(`${wk >= 1 ? `~${wk} wk` : `${n} days`}<small>${n} scheduled days</small>`, state.officeDays === n, () => act("speed", { officeDays: n }));
+    const big = wk >= 1 ? `${wk} week${wk > 1 ? "s" : ""}` : `${n} days`;
+    return toggle(`${big}<small>${n} play days</small>`, state.officeDays === n, () => act("speed", { officeDays: n }));
   }));
-  document.querySelectorAll("[data-framing]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.framing === state.framing));
+  // What the chosen speed means on the screen. The device asks for a frame once a minute at most.
+  const [sh, sm] = state.schedule.start.split(":").map(Number), [eh, em] = state.schedule.end.split(":").map(Number);
+  const perMinute = duration ? (duration / (state.officeDays * ((eh * 60 + em) - (sh * 60 + sm)) * 60)) * 60 : 0;
+  $("pace").textContent = !perMinute ? "" : perMinute >= 1
+    ? `A new frame every minute, each about ${perMinute < 10 ? perMinute.toFixed(1) : Math.round(perMinute)} seconds further into the film.`
+    : `A new frame about every ${(1 / perMinute).toFixed(1)} minutes, one second of film at a time.`;
+  const p = view.pairing;
+  $("paired").textContent = !p ? "" : p.open ? `Pairing is open until ${new Date(state.pairUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Now enter the server address on the device.`
+    : p.mac ? `Paired with ${p.mac} on ${new Date(p.at).toLocaleDateString([], { day: "numeric", month: "long" })}.` : "Your current device stays connected. Pair only when setting one up.";
   document.querySelectorAll("[data-dither]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.dither === state.dither));
 
-  $("films").replaceChildren(...films.map((f) => {
-    const b = toggle("", f.id === state.filmId, () => f.id !== state.filmId && act("film", { id: f.id }));
-    b.textContent = `${f.title} (${hms(f.frameCount)})`;
+  const s = draft || state.schedule;
+  $("days").replaceChildren(...DAYS.map((name, d) => {
+    const b = toggle(name, s.days.includes(d), () => {
+      const cur = draft || { ...state.schedule };
+      draft = { ...cur, days: cur.days.includes(d) ? cur.days.filter((x) => x !== d) : [...cur.days, d].sort() };
+      draw();
+    });
+    b.setAttribute("aria-label", DAY_NAMES[d]);
     return b;
   }));
-  if (!films.length) $("films").innerHTML = '<div class="muted">No films yet. Add one with vsmp-add.</div>';
-
-  if (!scheduleDirty) {
-    $("days").replaceChildren(...DAYS.map((name, d) => {
-      const l = document.createElement("label");
-      l.className = "day";
-      l.innerHTML = `<input type="checkbox" value="${d}"${state.schedule.days.includes(d) ? " checked" : ""}>${name}`;
-      return l;
-    }));
-    $("start").value = state.schedule.start;
-    $("end").value = state.schedule.end;
-  }
-  $("tz").textContent = state.schedule.tz;
+  if (document.activeElement !== $("start")) $("start").value = s.start;
+  if (document.activeElement !== $("end")) $("end").value = s.end;
+  $("save").style.display = draft ? "" : "none";
+  let zone = state.schedule.tz;
+  try { zone = new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "longGeneric" }).formatToParts().find((p) => p.type === "timeZoneName").value; } catch {}
+  $("tz").textContent = zone;
   $("tzrow").style.display = PHONE_TZ && PHONE_TZ !== state.schedule.tz ? "" : "none";
   $("usetz").textContent = `Use this phone's time zone (${PHONE_TZ})`;
   $("controls").disabled = false;
@@ -166,20 +266,19 @@ function draw() {
 
 $("play").onclick = () => act(view.state.paused ? "play" : "pause");
 document.querySelectorAll("[data-jump]").forEach((b) => (b.onclick = () => act("jump", { seconds: Number(b.dataset.jump) })));
-document.querySelectorAll("[data-framing]").forEach((b) => (b.onclick = () => act("framing", { framing: b.dataset.framing })));
 document.querySelectorAll("[data-dither]").forEach((b) => (b.onclick = () => act("dither", { dither: b.dataset.dither })));
-["days", "start", "end"].forEach((id) => $(id).addEventListener("input", () => (scheduleDirty = true)));
+["start", "end"].forEach((id) => $(id).addEventListener("input", () => {
+  draft = { ...(draft || view.state.schedule), [id]: $(id).value };
+  $("save").style.display = "";
+}));
 $("save").onclick = async () => {
-  const days = [...document.querySelectorAll("#days input:checked")].map((i) => Number(i.value));
-  if (await act("schedule", { days, start: $("start").value, end: $("end").value })) {
-    scheduleDirty = false;
-    draw();
-  }
+  if (await act("schedule", { days: draft.days, start: draft.start, end: draft.end })) { draft = null; draw(); }
 };
 // Sends the saved days and times, not unsaved edits, so this changes the zone and nothing else.
 $("usetz").onclick = () => act("schedule", { ...view.state.schedule, tz: PHONE_TZ });
 $("restart").onclick = () => confirm("Go back to the first frame of this film?") && act("restart");
-$("wipe").onclick = () => confirm("Run the panel's ghost-clearing cycle on its next wake? It flashes for 2–3 minutes.") && act("wipe");
+$("pair").onclick = () => confirm("Let a device connect for the next 10 minutes?") && act("pair");
+$("wipe").onclick = () => confirm("Run the screen's ghost-clearing cycle on its next wake? It flashes for 2–3 minutes.") && act("wipe");
 
 call("/api/state");
 setInterval(() => document.visibilityState === "visible" && call("/api/state"), 30000);

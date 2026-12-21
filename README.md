@@ -103,7 +103,7 @@ for blocked requests while the device makes its first few polls.
 
 Do this after Cloudflare Access is set up, because the pairing control is on the page Access protects.
 
-First open `https://vsmp.example.com` on your phone, go to Settings and tap **Pair a device**. That opens setup
+First open `https://vsmp.example.com` on your phone, open Settings and, under Screen, tap **Pair a device**. That opens setup
 for 10 minutes. Then, within that time, point the device at the server.
 
 Open the device's Wi-Fi setup portal, and in its custom/API server field enter `https://vsmp.example.com`
@@ -163,7 +163,7 @@ Set `"panel": "og"` in `vsmp.config.json` before deploying and before adding fil
 
 - `ingest/vsmp-add` renders 800×480 frames, dithered to 4 grays on your computer and stored as finished 2-bit
   PNGs under the OG's 90,000-byte limit (it needs `numba`: `python3 -m pip install numba`). The Worker sends them
-  untouched, so there is no per-frame CPU cost, and the Dither and Fill switches on the phone page do nothing.
+  untouched, so there is no per-frame CPU cost, and the Dithering switch on the phone page does nothing.
 - The device needs **firmware 1.6 or newer** for 4 grays. Update it through TRMNL before pointing it at your
   server; with BYOS the server never offers firmware updates.
 - Keep it **plugged in**. Waking every minute during the schedule drains the battery far faster than normal use.
@@ -174,17 +174,28 @@ Set `"panel": "og"` in `vsmp.config.json` before deploying and before adding fil
 ## Use it
 
 Open the hostname on your phone, log in through Access, and add it to the home screen (Safari: Share → Add to Home
-Screen). The page shows the frame currently on the device, the title, the position, and scheduled days left at
-this speed. Under that: play/pause, jumps of ±1 and ±10 minutes, four speed presets (3, 6, 13 or 39 scheduled days
-for the whole film), the film list (tap to switch films), Letterbox/Fill, Server/Device dither, the schedule, and Clear ghosting.
+Screen). The page follows the phone's light or dark setting.
 
-**Set the schedule first.** It starts as Tue–Thu, 09:00–18:00, Pacific time. Tick the days, set the hours and
-press Save. If your phone is in another time zone, a button under the schedule offers to switch to it. For a
+At the top is the frame currently on the device, cropped to the picture, with a progress bar under it, the title,
+the position, and an estimate of when the film will finish (a day and an approximate hour, worked out from the
+schedule). Under that:
+
+- **Pause** (or **Play**).
+- A skip row: back to the start, and ±1 and ±10 minutes.
+- The film list. Each film shows a thumbnail and its own place; tap one to switch to it.
+- **Settings**, closed until you tap it: speed (3, 6, 13 or 39 scheduled days for the whole film, with a line
+  saying how often the frame changes at that speed), the days and hours it plays, Server/Device dithering, and
+  under Screen, **Clear ghosting** and **Pair a device**.
+
+The page no longer has a Letterbox/Fill switch. The server still accepts the `framing` action.
+
+**Set the schedule first**, in Settings. It starts as Tue–Thu, 09:00–18:00, Pacific time. Tick the days, set the
+hours and press Save. If your phone is in another time zone, a button under the schedule offers to switch to it. For a
 screen at home, every day from morning to evening works well.
 
 Changes reach the device on its next poll: within 60 s during the schedule, within 15 minutes outside it.
 Schedule and speed changes don't move the film. Tap a film in the list to switch to it: each film keeps its own
-place, so switching back carries on where you left it. "Start this film again" goes back to the first frame.
+place, so switching back carries on where you left it. **⇤ Start** in the skip row goes back to the first frame.
 
 **Clear ghosting** makes the device run its wipe cycle (2–3 minutes of black/white flashing) on its next wake,
 once, then redraw the current frame.
@@ -196,7 +207,7 @@ Tone and dither happen in the Worker, so changing the look costs a deploy, not a
 - `TONE` in `src/render.ts`: `black` and `white` are the input levels mapped to pure black and white (raise
   `black` to deepen shadows, lower `white` to brighten highlights); `gamma` below 1 lifts the midtones, above 1
   darkens them. Judge on the panel, not on a monitor.
-- The **Dither** toggle switches between the Worker's Floyd–Steinberg PNG (Server) and the stored JPEG, which the
+- The **Dithering** switch in Settings changes between the Worker's Floyd–Steinberg PNG (Server) and the stored JPEG, which the
   firmware dithers itself (Device). Compare the two on real frames and keep the better one.
 - The device caches by filename, which doesn't include the tone settings: after a tone deploy, the change shows
   from the next frame onwards.
@@ -230,7 +241,8 @@ Locally, `wrangler dev` rewrites the request host to the custom-domain route, so
 - Every new frame flashes the panel briefly (the X does a full refresh per update; every 8th is a slower clear).
 - Controls land within 60 s during the schedule and within 15 minutes outside it.
 - One device, one film at a time. No queue, no auto-advance: at the end the last frame stays up.
-- `ingest/vsmp-add` stores the letterboxed framing only, so **Fill** shows the same picture as Letterbox.
+- `ingest/vsmp-add` stores the letterboxed framing only, so the `framing` action's Fill shows the same picture
+  as Letterbox. The phone page no longer offers it.
 - A very grainy frame can still make a PNG over the firmware's limit; then the Worker sends that frame's JPEG for
   the device to dither instead.
 - The HDR tone-map and `--png` paths have had less use than the default path.

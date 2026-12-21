@@ -83,7 +83,7 @@ Give them these as a short checklist, with the README section for each, and wait
    their email; one bypasses Access for `/api/setup`, `/api/display`, `/api/log` and `/frame/*`.
 2. **Bot Fight Mode** off for the zone on the Free plan (README: "Bot Fight Mode").
 3. **Pair the device**, in this order (README: "Pair the TRMNL X with the server"):
-   1. Open `https://<hostname>` on their phone, log in, go to Settings and tap **Pair a device**. This opens
+   1. Open `https://<hostname>` on their phone, log in, open Settings and, under Screen, tap **Pair a device**. This opens
       setup for 10 minutes.
    2. Then point the device at the server: in the device's Wi-Fi setup portal, the server field is exactly
       `https://<hostname>`, lowercase, no trailing slash.
