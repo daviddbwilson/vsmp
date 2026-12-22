@@ -1,270 +1,249 @@
-# VSMP for TRMNL
+# Very Slow Movie Player for TRMNL
 
-A Very Slow Movie Player for the [TRMNL X](https://trmnl.com/products/x/spec-sheet) and the
-[TRMNL OG](https://trmnl.com/products/og/spec-sheet): a film you own, shown one frame at a time on the e-ink
-panel, so that it takes weeks to play through. A new frame arrives
-about once a minute during the hours you choose; the rest of the time the screen holds still.
+This plays a film you own on a [TRMNL X](https://trmnl.com/products/x/spec-sheet) or [TRMNL OG](https://trmnl.com/products/og/spec-sheet) e-ink screen, one frame at a time, so that the film takes weeks to finish. A new frame arrives about once a minute during the hours you choose. The rest of the time the screen holds still.
 
-The idea is Bryan Boyer's [Very Slow Movie Player](https://bryan.medium.com/very-slow-movie-player-499f76c48b62).
-Earlier builds, such as Tom Whitwell's [SlowMovie](https://github.com/TomWhitwell/SlowMovie), drive a small 1-bit
-panel from a Raspberry Pi. This one has no Pi: the TRMNL X fetches each frame from a small server of your own, and
-you steer it from your phone.
+You steer it from a page on your phone: switch films, skip back and forward, change the speed, and set the days and hours it plays.
 
-It is three pieces:
-
-- **A Cloudflare Worker** (`src/`) that the TRMNL X talks to directly as its own server ("BYOS"), in place of
-  TRMNL's cloud. It works out which frame should be on screen from a weekly schedule, tones and dithers that
-  frame to 16 grays, and serves a phone page for steering it.
-- **One R2 bucket** that holds the films (one panel-sized grayscale frame per film second) plus `state.json`
-  (written by the phone), and `wiped.json` and `paired.json` (written by the device path).
-- **`ingest/vsmp-add`**, one command on your computer that turns a video file into a film in the bucket. For
-  every second of film it keeps the sharpest frame, so motion-blurred frames mostly stay off the screen.
-
-The film only moves during the schedule. Outside it the screen holds its last frame and the next window carries
-on from there. Speed is set as "the whole film takes N scheduled days".
+The idea is Bryan Boyer's [Very Slow Movie Player](https://bryan.medium.com/very-slow-movie-player-499f76c48b62). Earlier builds, such as Tom Whitwell's [SlowMovie](https://github.com/TomWhitwell/SlowMovie), drive a small black-and-white panel from a Raspberry Pi. This one has no Pi. The TRMNL fetches each frame from a small server that you run on Cloudflare.
 
 ## What you need
 
-- A **TRMNL X** (1872×1404, 16 grays) or a **TRMNL OG** (800×480, 4 grays, firmware 1.6 or newer). This was
-  built and run on an X. The OG path follows TRMNL's published image format and has not been run on a device
-  yet; see "TRMNL OG" below.
-- A **Cloudflare account** with a domain on it, **Workers Paid** ($5/month) and Zero Trust (free) for Access.
-  Each new frame costs roughly 0.3–0.4 s of CPU (JPEG decode, dither, PNG encode), well past the free plan's
-  10 ms. Films ingested with `--png` skip that work, so the free plan may be enough for those; that is untested.
-- A Mac (or Linux machine) with Node 20+, `ffmpeg`, and `python3` with `numpy` and `pillow`.
-- **A DRM-free video file of a film you own.** Films bought from Apple or Amazon are DRM-protected and can't be
-  read by ffmpeg; this project doesn't do disc ripping or DRM removal. No films or frames are included here.
+- A TRMNL X (1872×1404, 16 grays) or a TRMNL OG (800×480, 4 grays, firmware 1.6 or newer). This was built and run on an X. The OG path follows TRMNL's published image format and has not been run on a device yet; see [TRMNL OG](#trmnl-og).
+- A Cloudflare account with a domain on it, and Cloudflare Zero Trust (free), which provides the login for the phone page.
+- For an X, the Workers Paid plan ($5/month). The server tones and dithers each frame when the device asks for it, which takes 0.3–0.4 s of CPU, and the free plan allows 10 ms. An OG gets finished frames, so the free plan may be enough for it; that is untested.
+- A Mac or Linux machine with Node 20 or newer, `ffmpeg`, and `python3` with `numpy` and `pillow`.
+- A DRM-free video file of a film you own. Films bought from Apple or Amazon are DRM-protected and ffmpeg can't read them. This project doesn't rip discs or remove DRM, and it includes no films or frames.
+
+Setting up takes an evening. Most of that is waiting: a two-hour film takes about an hour to render and about as long to upload.
 
 ## Set it up with a coding agent
 
-The quickest route is to let Claude Code (or another coding agent) do it. Clone the repo, open it in the agent,
-and say: **"Read AGENTS.md and set this up for me."** It will ask you for a hostname, a time zone and a film
-file, run the commands, and hand you the few steps only a person can do (logging in to Cloudflare, two dashboard
-settings, tapping Pair a device on the phone page, and typing the server address into the device). The rest of this README is the same procedure by hand.
+The quickest route is to let Claude Code, or another coding agent, do it. Clone the repo, open it in the agent, and say:
 
-## Set up the server
+> Read AGENTS.md and set this up for me.
 
-1. `npm install`, then `npx wrangler login`.
-2. Create the bucket: `npx wrangler r2 bucket create vsmp`
-3. Copy `vsmp.config.example.json` to `vsmp.config.json` and put your hostname in it, e.g. `vsmp.yourdomain.com`
-   (lowercase, no `https://`). The domain must be on your Cloudflare account. Set `"panel"` to `"x"` or `"og"`.
-   The file is gitignored.
-4. Set the device secret:
-   ```sh
-   npx wrangler secret put DEVICE_TOKEN   # any long random string, e.g. from: openssl rand -hex 24
-   ```
-   The device is given this token when you pair it (below) and sends it on every request after that.
+It asks which device you have, a hostname, a time zone and a film file. It runs the commands and hands you the steps only a person can do: logging in to Cloudflare, two dashboard settings, tapping Pair a device on the phone page, and typing the server address into the device.
 
-   Don't rotate `DEVICE_TOKEN` without pairing the device again afterwards. The firmware only runs setup when
-   it holds no key, so with a stale key every poll gets a 403 and it shows its API-error screen.
-5. `npm run deploy`. Use this and not `npx wrangler deploy`: it fills your hostname into a local copy of
-   `wrangler.jsonc` first. `workers_dev` and `preview_urls` stay off, so the custom domain is the only way in
-   and Access can't be bypassed.
+The next section is the same procedure by hand.
 
-**How secure is this?** `/api/setup`, the route that hands out the token, answers 404 to everyone except
-during a 10-minute pairing window, which you open from the phone page (behind Access). The first device to call
-setup in that window gets the token and the window is used up. The other device routes check the token, and
-image URLs carry it as `?t=`. Those routes expose the film frames and which frame is playing, nothing more; the
-controls, state and preview are behind Access. What is left: someone who happens to be polling `/api/setup` while
-a window is open can get the token before your device does. You would see it, because your own device fails to
-pair and the phone page shows a MAC you don't recognise. The fix is to rotate `DEVICE_TOKEN` and pair again.
+## Set it up by hand
 
-### Cloudflare Access (protects the phone page, control API and preview)
+The examples use `vsmp.example.com`. Use your own hostname wherever it appears.
 
-In Zero Trust → Access → Applications:
+### 1. Install and log in
 
-1. Add a **self-hosted** application for your hostname (no path). Policy: **Allow**, include your email.
-   Set a long session duration (e.g. 1 month) so the home-screen page rarely asks you to log in again.
-2. Add a second self-hosted application on the same hostname for the device paths, with one policy:
-   **Bypass**, include **Everyone**. Paths: `/api/setup`, `/api/display`, `/api/log`, `/frame/*`.
-   These authenticate by the device's `Access-Token` header instead (setup by the pairing window); the more
-   specific paths win over the first application.
+```sh
+npm install
+npx wrangler login
+```
 
-Check it:
+### 2. Create the bucket and the config
+
+```sh
+npx wrangler r2 bucket create vsmp
+cp vsmp.config.example.json vsmp.config.json
+```
+
+Edit `vsmp.config.json`:
+
+- `hostname`: where the server will live, for example `vsmp.yourdomain.com`. Lowercase, no `https://`. The domain must be on your Cloudflare account.
+- `panel`: `x` or `og`.
+
+The file is gitignored, so your hostname stays out of the repo.
+
+### 3. Set the device token and deploy
+
+The token is the password the device uses on every request. Any long random string works:
+
+```sh
+openssl rand -hex 24 | npx wrangler secret put DEVICE_TOKEN
+npm run deploy
+```
+
+Deploy with `npm run deploy`, not `npx wrangler deploy`. The script fills your hostname into a local copy of `wrangler.jsonc` first.
+
+If you change `DEVICE_TOKEN` later, pair the device again (step 6). Until you do, the device gets a 403 on every request and shows its error screen.
+
+### 4. Put the phone page behind a login
+
+In the Cloudflare dashboard, go to Zero Trust → Access → Applications and add two self-hosted applications on your hostname.
+
+1. The whole hostname, with no path. Policy: Allow, include your email. Set a long session, such as a month, so the page rarely asks you to log in.
+2. The device paths: `/api/setup`, `/api/display`, `/api/log` and `/frame/*`. Policy: Bypass, include Everyone. The device can't log in through Access. These paths check the device token instead.
+
+Check it from a terminal:
 
 ```sh
 H=https://vsmp.example.com
-for p in / /api/state /preview; do curl -s -o /dev/null -w "$p %{http_code}\n" $H$p; done   # redirect to Access, never 200
-curl -s -o /dev/null -w "%{http_code}\n" -X POST $H/api/control                             # same
+for p in / /api/state /preview; do curl -s -o /dev/null -w "$p %{http_code}\n" $H$p; done   # a redirect to the login, never 200
+curl -s -o /dev/null -w "%{http_code}\n" -X POST $H/api/control                             # the same
 curl -s -o /dev/null -w "%{http_code}\n" $H/frame/idle                                      # 403
 curl -s -o /dev/null -w "%{http_code}\n" $H/api/display                                     # 403
 ```
 
-and that `https://vsmp.<your-subdomain>.workers.dev` does not resolve to the Worker.
+Also check that `https://vsmp.<your-subdomain>.workers.dev` does not reach the server. The config turns that address off so that nothing can get around the login.
 
-### Bot Fight Mode
+### 5. Turn off Bot Fight Mode
 
-The device is a plain ESP32 HTTP client, and Bot Fight Mode can challenge it, which the firmware can't pass. On the
-Free plan custom rules can't skip Bot Fight Mode, so turn it off for this zone (Security → Bots). On Pro and up you
-can keep Super Bot Fight Mode and add a skip rule for the four device paths. Either way, watch Security → Events
-for blocked requests while the device makes its first few polls.
+Bot Fight Mode can challenge the device, and the device can't answer a challenge. On Cloudflare's Free plan, turn it off for this domain under Security → Bots. On Pro and above you can keep Super Bot Fight Mode and add a rule that skips the four device paths.
 
-### Pair the TRMNL X with the server
+While the device makes its first few requests, watch Security → Events for anything blocked.
 
-Do this after Cloudflare Access is set up, because the pairing control is on the page Access protects.
+### 6. Pair the device
 
-First open `https://vsmp.example.com` on your phone, open Settings and, under Screen, tap **Pair a device**. That opens setup
-for 10 minutes. Then, within that time, point the device at the server.
+The server gives the token only to a device that calls in during a pairing window, and you open that window from the phone page. Do it in this order:
 
-Open the device's Wi-Fi setup portal, and in its custom/API server field enter `https://vsmp.example.com`
-exactly as in `vsmp.config.json`: lowercase, `https://`, no trailing slash or path. The firmware sends its `Access-Token` header on
-image downloads only when the image URL starts with that string (`isSameOrigin` in the firmware's
-`lib/trmnl/src/http_utils.cpp`), and `/frame` needs it.
+1. Open `https://vsmp.example.com` on your phone and log in. Open Settings and, under Screen, tap **Pair a device**. The window stays open for 10 minutes.
+2. Open the device's Wi-Fi setup portal. In the custom server field, enter `https://vsmp.example.com`.
 
-Changing the server URL clears the device's stored key. On its next wake it calls `/api/setup`, receives
-`DEVICE_TOKEN` because the window is open, and from then on polls `/api/display`: every 60 s during the schedule,
-every 15 minutes outside it. The first device to call in gets the token and the window is used up; the phone page
-then shows that device's MAC and when it paired.
+Type the address exactly as it is in `vsmp.config.json`: lowercase, with `https://`, and no trailing slash. The device only sends its token with image downloads when the image address starts with the same string.
 
-If the device is ever reset, or pointed at another server and back, it has lost its key: tap **Pair a device**
-again, then re-enter the server URL. If the window ran out before the device called in, do the same.
+The first device to call in gets the token, and that window is then used up. The phone page shows the device's MAC address and when it paired. The screen shows an idle picture until you choose a film.
 
-**Power.** Waking every 60 s during the schedule is meant for when the X sits on its dock. On battery, expect it
-to last weeks rather than months.
+Pair again, in the same order, if the device is reset, if it is pointed at another server and back, or if the 10 minutes ran out before it called in.
 
-With BYOS the server never offers firmware updates. To update, point the device back at TRMNL's server for a while
-(this clears the key again, so pair it again afterwards), or flash it from <https://trmnl.com/flash>.
-
-## Deploy from GitHub (optional)
-
-`npm run deploy` from your own machine is all you need. If you would rather deploy by pushing, the repo includes
-a workflow (`.github/workflows/deploy.yml`) that runs the tests and then `npm run deploy` whenever the
-`production` branch is pushed.
-
-Set it up once, in the repository's Settings → Secrets and variables → Actions:
-
-- Secret `CLOUDFLARE_API_TOKEN`: a Cloudflare API token made from the "Edit Cloudflare Workers" template, limited
-  to your account and the zone your hostname is on.
-- Secret `CLOUDFLARE_ACCOUNT_ID`: your account ID, from the Cloudflare dashboard's Workers overview.
-- Secret `VSMP_HOSTNAME`: the hostname from `vsmp.config.json`. It is a secret so that it is masked in run logs.
-- Variable `VSMP_PANEL` (optional): `og` for a TRMNL OG; leave it unset for an X.
-
-Then deploy with `git push origin main:production`. `DEVICE_TOKEN` stays where it is, as a secret on the Worker;
-the workflow never sees it.
-
-## Add a film
+### 7. Add a film
 
 ```sh
 brew install ffmpeg
 python3 -m pip install numpy pillow
-ingest/vsmp-add --start 45 ~/Movies/Some\ Film.mkv "Some Film"
+ingest/vsmp-add --start 45 --end 7080 ~/Movies/Some\ Film.mkv "Some Film"
 ```
 
-`--start 45` skips the first 45 seconds (studio logos), and `--end 7080` stops at 1:58:00, before the end
-credits; both are positions in the video file, and both are optional. The film appears in the phone page's
-film list when the upload finishes.
+`--start` and `--end` are positions in the video file, in seconds. This example skips 45 seconds of studio logos and stops at 1:58:00, before the end credits. Both are optional.
 
-What it does: for every second of film it reads all the frames, drops blank ones (fades, cuts to black), keeps
-the sharpest, and saves it letterboxed at exactly the panel's size in grayscale, under the firmware's size limit.
-A blank second shows the picture before it. Anamorphic sources (DVDs) are stretched to square pixels, and HDR
-sources are tone-mapped to SDR. Then it uploads every frame, and `meta.json` last.
+The command renders one frame for every second of film and uploads them. If it stops, run it again with the same arguments and it carries on where it left off. The film shows up in the phone page's film list when the upload finishes.
 
-- **Time.** A two-hour film takes roughly an hour to render and about as long to upload. The Mac is kept awake.
-  Both steps can be stopped and run again with the same arguments; finished work is skipped.
-- **Faster uploads.** By default it uploads with wrangler, which needs no extra credentials. With
-  [rclone](https://rclone.org) it is several times faster: create an R2 API token (R2 → Manage R2 API tokens,
-  Object Read & Write on the `vsmp` bucket), run `rclone config` (new remote `r2`, storage `s3`, provider
-  `Cloudflare`, the token's key and secret, endpoint `https://<account-id>.r2.cloudflarestorage.com`,
-  `no_check_bucket = true`), and set `VSMP_RCLONE_REMOTE=r2:vsmp`.
-- **Size.** A two-hour film is about 7,200 frames: 1–2 GB in R2, inside its free 10 GB.
-- `--png` tones and dithers on your computer and stores finished PNGs (needs `numba`). The Worker then sends them
-  untouched, so the look can only be changed by ingesting again.
-- `--no-upload` stops after rendering. Frames are under `.vsmp-work/r2/films/<id>/`.
-- The film id is 6 characters of a hash of the title, so adding the same title again replaces that film.
-- To remove a film, delete `films/<id>/` from the bucket in the Cloudflare dashboard, or
-  `rclone purge r2:vsmp/films/<id>`.
+[More about adding films](#more-about-adding-films) covers faster uploads and the other options.
+
+### 8. Set the schedule and choose the film
+
+On the phone page, open Settings and set the days and hours the film should play. It starts as Tuesday to Thursday, 09:00 to 18:00, Pacific time. If your phone is in another time zone, a button under the hours offers to switch to it. For a screen at home, every day from morning to evening works well.
+
+Then tap the film in the list. The device picks it up the next time it checks in.
+
+## Use the phone page
+
+Add the page to your home screen (in Safari: Share → Add to Home Screen). It follows the phone's light or dark setting.
+
+At the top is the frame on the device now, with a progress bar, the title, the position in the film, and an estimate of the day and hour the film will finish.
+
+Below that:
+
+- A skip row: back to the first frame, and back or forward by 1 or 10 minutes of film.
+- The film list. Tap a film to switch to it. Each film keeps its own place, so switching back carries on where you left it.
+- Settings, which holds the speed, the days and hours, the dithering switch, **Clear ghosting** and **Pair a device**.
+
+Speed is set as how many playing days the whole film takes: 3, 6, 13 or 39. A line under the buttons says how often the frame changes at that speed. Changing the speed or the schedule doesn't move the film.
+
+There is no pause button. To stop the film for a while, untick its days in Settings.
+
+Clear ghosting makes the device flash black and white for 2–3 minutes the next time it wakes, then redraw the frame. Use it if old frames leave a faint trace.
+
+A change reaches the device the next time it checks in. That is within a minute during the schedule and within 15 minutes outside it.
 
 ## TRMNL OG
 
-Set `"panel": "og"` in `vsmp.config.json` before deploying and before adding films. Then:
+Set `"panel": "og"` in `vsmp.config.json` before you deploy and before you add films.
 
-- `ingest/vsmp-add` renders 800×480 frames, dithered to 4 grays on your computer and stored as finished 2-bit
-  PNGs under the OG's 90,000-byte limit (it needs `numba`: `python3 -m pip install numba`). The Worker sends them
-  untouched, so there is no per-frame CPU cost, and the Dithering switch on the phone page does nothing.
-- The device needs **firmware 1.6 or newer** for 4 grays. Update it through TRMNL before pointing it at your
-  server; with BYOS the server never offers firmware updates.
-- Keep it **plugged in**. Waking every minute during the schedule drains the battery far faster than normal use.
-- A film is rendered for one panel. To show the same film on the other panel, add it again under another title.
-- If the screen stays on the idle picture or shows an error after you pick a film, check `npx wrangler tail`:
-  `/api/display` should answer 200 and be followed by a `/frame/...` request that also answers 200.
+- `ingest/vsmp-add` renders 800×480 frames, dithers them to 4 grays on your computer, and stores finished images under the OG's 90,000-byte limit. This needs one more Python package: `python3 -m pip install numba`.
+- The server sends those frames as they are, so the dithering switch on the phone page does nothing.
+- The device needs firmware 1.6 or newer to show 4 grays. Update it through TRMNL before you point it at your server.
+- Keep it plugged in. Waking every minute drains the battery far faster than normal use.
+- A film is rendered for one panel. To show the same film on the other kind of device, add it again under another title.
 
-## Use it
+If the screen stays on the idle picture or shows an error after you choose a film, run `npx wrangler tail`. A working device shows `/api/display` answering 200, followed by a `/frame/...` request that also answers 200.
 
-Open the hostname on your phone, log in through Access, and add it to the home screen (Safari: Share → Add to Home
-Screen). The page follows the phone's light or dark setting.
+## More about adding films
 
-At the top is the frame currently on the device, cropped to the picture, with a progress bar under it, the title,
-the position, and an estimate of when the film will finish (a day and an approximate hour, worked out from the
-schedule). Under that:
+For every second of film, `ingest/vsmp-add` reads all the frames, drops blank ones (fades and cuts to black), and keeps the sharpest, so motion-blurred frames mostly stay off the screen. A blank second shows the picture before it. Each frame is saved in grayscale at the panel's size, with black bars above and below a widescreen picture, and kept under the size the device accepts. DVD sources are stretched to the right shape, and HDR sources are converted to standard range.
 
-- There is no Pause. To stop the film for a while, untick the days under Settings. If the film is ever paused, a **Resume** button appears here.
-- A skip row: back to the start, and ±1 and ±10 minutes.
-- The film list. Each film shows a thumbnail and its own place; tap one to switch to it.
-- **Settings**, closed until you tap it: speed (3, 6, 13 or 39 scheduled days for the whole film, with a line
-  saying how often the frame changes at that speed), the days and hours it plays, Server/Device dithering, and
-  under Screen, **Clear ghosting** and **Pair a device**.
+- Faster uploads: by default it uploads with wrangler, which needs no extra credentials. [rclone](https://rclone.org) is several times faster. Create an R2 API token (R2 → Manage R2 API tokens, Object Read & Write on the `vsmp` bucket). Run `rclone config` and add a remote named `r2`: storage `s3`, provider `Cloudflare`, the token's key and secret, endpoint `https://<account-id>.r2.cloudflarestorage.com`, and `no_check_bucket = true`. Then set `VSMP_RCLONE_REMOTE=r2:vsmp`.
+- Size: a two-hour film is about 7,200 frames, which is 1–2 GB. R2 stores 10 GB free.
+- `--no-upload` stops after rendering. The frames are under `.vsmp-work/r2/films/<id>/`.
+- `--upload-only "Title"` uploads a film that is already rendered.
+- `--png` dithers on your computer and stores finished images for an X as well (needs `numba`). The server then sends them as they are, so changing the look means adding the film again.
+- `VSMP_PYTHON` names the Python to use, if `numpy` and `pillow` live in a virtualenv.
+- Adding the same title again replaces that film. The film's id is 6 characters taken from a hash of its title.
+- To remove a film, delete `films/<id>/` from the bucket in the Cloudflare dashboard, or run `rclone purge r2:vsmp/films/<id>`.
 
-The page no longer has a Letterbox/Fill switch. The server still accepts the `framing` action.
+## Change the look
 
-**Set the schedule first**, in Settings. It starts as Tue–Thu, 09:00–18:00, Pacific time. Tick the days, set the
-hours and press Save. If your phone is in another time zone, a button under the schedule offers to switch to it. For a
-screen at home, every day from morning to evening works well.
+On an X the server tones and dithers each frame, so you can change the look with a deploy and without adding the film again.
 
-Changes reach the device on its next poll: within 60 s during the schedule, within 15 minutes outside it.
-Schedule and speed changes don't move the film. Tap a film in the list to switch to it: each film keeps its own
-place, so switching back carries on where you left it. **⇤ Start** in the skip row goes back to the first frame.
+- `TONE` in `src/render.ts` holds three numbers. `black` and `white` are the input levels that become pure black and pure white: raise `black` to deepen the shadows, lower `white` to brighten the highlights. `gamma` below 1 lifts the midtones and above 1 darkens them.
+- The dithering switch in Settings chooses between Server, where the server dithers with Floyd–Steinberg, and Device, where the device dithers the stored JPEG itself. Compare them on real frames and keep the one you prefer.
 
-**Clear ghosting** makes the device run its wipe cycle (2–3 minutes of black/white flashing) on its next wake,
-once, then redraw the current frame.
+Judge the result on the panel, not on a monitor. After a deploy, the new look appears from the next frame onward.
 
-## Tune the look
+## How it works
 
-Tone and dither happen in the Worker, so changing the look costs a deploy, not a re-ingest.
+There are three parts.
 
-- `TONE` in `src/render.ts`: `black` and `white` are the input levels mapped to pure black and white (raise
-  `black` to deepen shadows, lower `white` to brighten highlights); `gamma` below 1 lifts the midtones, above 1
-  darkens them. Judge on the panel, not on a monitor.
-- The **Dithering** switch in Settings changes between the Worker's Floyd–Steinberg PNG (Server) and the stored JPEG, which the
-  firmware dithers itself (Device). Compare the two on real frames and keep the better one.
-- The device caches by filename, which doesn't include the tone settings: after a tone deploy, the change shows
-  from the next frame onwards.
+- A Cloudflare Worker (`src/`). The device talks to it in place of TRMNL's own cloud, an arrangement TRMNL calls BYOS. From the schedule and the speed, the Worker works out which frame should be on screen at this moment. It serves that frame, and it serves the phone page.
+- An R2 bucket. It holds the films, one frame per second of film, and three small files: `state.json` (the settings and the position, written by the phone page), `paired.json` (which device is paired) and `wiped.json` (whether a requested ghost-clearing has run).
+- `ingest/vsmp-add`, which runs on your computer and turns a video file into a film in the bucket.
+
+The film only moves during the schedule. The Worker stores no running clock. It stores a position and the time that position was set, and counts only scheduled time since then.
+
+The device checks in every 60 seconds during the schedule and every 15 minutes outside it. The server never offers firmware updates. To update the device, point it back at TRMNL's server for a while or flash it from <https://trmnl.com/flash>, then pair it again.
+
+## Security
+
+The phone page, its controls and the preview are behind your Cloudflare Access login.
+
+The device routes can't be, so they check the device token. The route that hands out the token, `/api/setup`, answers 404 to everyone except during a pairing window, and only the first caller in a window gets the token. Image addresses also carry the token, as `?t=`.
+
+Someone holding the token could download film frames and see which frame is playing. They could not reach the controls.
+
+One gap remains. Someone who is calling `/api/setup` at the moment you open a window could get the token before your device does. You would notice, because your device fails to pair and the phone page shows a MAC address you don't recognise. If that happens, set a new `DEVICE_TOKEN` and pair again.
+
+## Deploy from GitHub (optional)
+
+`npm run deploy` from your own machine is all you need. If you would rather deploy by pushing, the repo includes a workflow, `.github/workflows/deploy.yml`, that runs the tests and then `npm run deploy` whenever the `production` branch is pushed.
+
+Set it up once in the repository's Settings → Secrets and variables → Actions:
+
+- Secret `CLOUDFLARE_API_TOKEN`: a Cloudflare API token made from the "Edit Cloudflare Workers" template, limited to your account and the zone your hostname is on.
+- Secret `CLOUDFLARE_ACCOUNT_ID`: your account ID, shown on the Workers overview in the Cloudflare dashboard.
+- Secret `VSMP_HOSTNAME`: the hostname from `vsmp.config.json`. Making it a secret keeps it out of the run logs.
+- Variable `VSMP_PANEL`: `og` for a TRMNL OG. Leave it unset for an X.
+
+Then deploy with `git push origin main:production`. The workflow never sees `DEVICE_TOKEN`, which stays on the Worker.
 
 ## Develop
 
 ```sh
-npm test            # vitest: playhead, display, render, control, store, pairing
+npm test            # vitest
 npm run typecheck   # tsc --noEmit
 ```
 
-The render tests also decode each PNG with Pillow to check it independently of our encoder; they need `python3`
-with Pillow (`pip3 install pillow`) and are skipped, with a warning, without it.
+Some render tests decode each image with Pillow to check it against a second decoder. They need `python3` with Pillow and are skipped, with a warning, without it.
 
-Local server: put `DEVICE_TOKEN=…` in `.dev.vars`, write a film locally with
-`ingest/vsmp-add --no-upload clip.mkv "Test Film"`, copy it into local R2 with
-`npx wrangler r2 object put vsmp/films/<id>/c/0.jpg --file .vsmp-work/r2/films/<id>/c/0.jpg --local` (and so on
-for each file and `meta.json`), then `npm run dev` and call the API with the device's token:
+To run the server locally:
+
+1. Put `DEVICE_TOKEN=…` in `.dev.vars`.
+2. Render a film without uploading: `ingest/vsmp-add --no-upload clip.mkv "Test Film"`.
+3. Copy each file into local R2, `meta.json` included: `npx wrangler r2 object put vsmp/films/<id>/c/0.jpg --file .vsmp-work/r2/films/<id>/c/0.jpg --local`.
+4. Run `npm run dev` and call the API as the device would:
 
 ```sh
 curl -H "Access-Token: $TOKEN" http://localhost:8787/api/display
 ```
 
-Locally, `wrangler dev` rewrites the request host to the custom-domain route, so `image_url` names
-`vsmp.example.com`; swap in `localhost:8787` to fetch it.
+Locally, `wrangler dev` rewrites the request's host to the configured hostname, so the `image_url` in the reply names `vsmp.example.com`. Swap in `localhost:8787` to fetch the image.
 
-`test/fixtures/make.sh` regenerates the renderer's test frames from 1872×1404 grayscale source images.
+`test/fixtures/make.sh` regenerates the renderer's test images. `AGENTS.md` holds the rules for coding agents working in the repo, and `design.md` holds the phone page's design decisions.
 
 ## Known limits
 
-- Every new frame flashes the panel briefly (the X does a full refresh per update; every 8th is a slower clear).
-- Controls land within 60 s during the schedule and within 15 minutes outside it.
-- One device, one film at a time. No queue, no auto-advance: at the end the last frame stays up.
-- `ingest/vsmp-add` stores the letterboxed framing only, so the `framing` action's Fill shows the same picture
-  as Letterbox. The phone page no longer offers it.
-- A very grainy frame can still make a PNG over the firmware's limit; then the Worker sends that frame's JPEG for
-  the device to dither instead.
-- The HDR tone-map and `--png` paths have had less use than the default path.
+- Every new frame flashes the panel briefly.
+- It runs one device and one film at a time. When a film ends, its last frame stays up until you choose another.
+- A wide film always shows with black bars. There is no option to crop it to fill the screen.
+- On an X, a very grainy frame can come out larger than the device accepts. The server then sends the stored JPEG and the device dithers it.
+- The HDR conversion and `--png` have had less use than the default path.
+- On battery, waking every minute drains an X in weeks. Keep it on its dock.
 
 ## Licence
 
-MIT; see `LICENSE`. This is a personal project, provided as is, with no promise of support. It contains no
-films or film frames: you bring a film you own.
+MIT; see `LICENSE`. This is a personal project, provided as is, with no promise of support.

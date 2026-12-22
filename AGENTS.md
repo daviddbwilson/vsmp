@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-This repo is a Very Slow Movie Player for the TRMNL X: a Cloudflare Worker (`src/`), one R2 bucket, and an
+This repo is a Very Slow Movie Player for the TRMNL X and TRMNL OG: a Cloudflare Worker (`src/`), one R2 bucket, and an
 ingest command (`ingest/vsmp-add`). `README.md` explains each part in full. This file is the procedure for
 setting it up for someone on their own Cloudflare account, and the rules for working in the repo.
 
@@ -79,10 +79,10 @@ Missing fields are filled from the defaults. After this the schedule is edited f
 
 Give them these as a short checklist, with the README section for each, and wait for them to confirm:
 
-1. **Cloudflare Access** (README: "Cloudflare Access"): two self-hosted applications on the hostname. One allows
+1. **Cloudflare Access** (README: "4. Put the phone page behind a login"): two self-hosted applications on the hostname. One allows
    their email; one bypasses Access for `/api/setup`, `/api/display`, `/api/log` and `/frame/*`.
-2. **Bot Fight Mode** off for the zone on the Free plan (README: "Bot Fight Mode").
-3. **Pair the device**, in this order (README: "Pair the TRMNL X with the server"):
+2. **Bot Fight Mode** off for the zone on the Free plan (README: "5. Turn off Bot Fight Mode").
+3. **Pair the device**, in this order (README: "6. Pair the device"):
    1. Open `https://<hostname>` on their phone, log in, open Settings and, under Screen, tap **Pair a device**. This opens
       setup for 10 minutes.
    2. Then point the device at the server: in the device's Wi-Fi setup portal, the server field is exactly
