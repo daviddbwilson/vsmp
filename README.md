@@ -1,20 +1,46 @@
 # Very Slow Movie Player for TRMNL
 
-This plays a film you own on a [TRMNL X](https://trmnl.com/products/x/spec-sheet) or [TRMNL OG](https://trmnl.com/products/og/spec-sheet) e-ink screen, one frame at a time, so that the film takes weeks to finish. A new frame arrives about once a minute during the hours you choose. The rest of the time the screen holds still.
+This plays a film you own on a [TRMNL X](https://trmnl.com/x) or [TRMNL OG](https://trmnl.com/og) e-ink screen, one frame at a time, so that the film takes weeks to finish. A new frame arrives about once a minute during the hours you choose. The rest of the time the screen holds still.
 
 You control it from a page on your phone: switch films, skip back and forward, change the speed, and set the days and hours it plays.
 
-The idea is Bryan Boyer's [Very Slow Movie Player](https://bryan.medium.com/very-slow-movie-player-499f76c48b62). Earlier builds, such as Tom Whitwell's [SlowMovie](https://github.com/TomWhitwell/SlowMovie), drive a small black-and-white panel from a Raspberry Pi. This one has no Pi. The TRMNL fetches each frame from a small server that you run on Cloudflare.
+The idea is Bryan Boyer's [Very Slow Movie Player](https://bryan.medium.com/very-slow-movie-player-499f76c48b62), which drove an e-paper panel from a Raspberry Pi. This one has no Pi. The TRMNL fetches each frame from a small server that you run on Cloudflare. See [Prior art](#prior-art).
+
+## The screens
+
+[TRMNL](https://trmnl.com) makes e-ink displays that wake on a timer, fetch one image from a server, show it, and go back to sleep. Normally that server is TRMNL's own. The firmware also lets you point the device at a server of your own, and that is what this project uses.
+
+| | [TRMNL X](https://trmnl.com/x) | [TRMNL OG](https://trmnl.com/og) |
+| --- | --- | --- |
+| Screen | 10.3 inches, 1872×1404 | 7.5 inches, 800×480 |
+| Grays | 16 | 4, with firmware 1.6 or newer |
+| Here | Built and run on this one | Supported, not yet run on a device |
+
+The X shows far more of a film: about seven times the pixels and four times the grays. The OG gives a coarser picture, closer to the look of the original e-paper players. The colour models, the OG BWRY and the Frame, are not supported.
 
 ## What you need
 
-- A TRMNL X (1872×1404, 16 grays) or a TRMNL OG (800×480, 4 grays, firmware 1.6 or newer). This was built and run on an X. The OG path follows TRMNL's published image format and has not been run on a device yet; see [TRMNL OG](#trmnl-og).
-- A Cloudflare account with a domain on it, and Cloudflare Zero Trust (free), which provides the login for the phone page.
-- For an X, the Workers Paid plan ($5/month). When the device asks for a frame, the server adjusts its contrast and dithers it (imitates the in-between grays with dot patterns). That takes 0.3–0.4 s of CPU, and the free plan allows 10 ms. An OG gets finished frames, so the free plan may be enough for it; that is untested.
+- A TRMNL X or a TRMNL OG. The OG path follows TRMNL's published image format and has not been run on a device yet; see [TRMNL OG](#trmnl-og).
+- A Cloudflare account with a domain on it. An X also needs the Workers Paid plan at $5/month. See [What Cloudflare does here](#what-cloudflare-does-here).
 - A Mac or Linux machine with Node 20 or newer, `ffmpeg`, and `python3` with `numpy` and `pillow`. An OG also needs `numba`.
 - A DRM-free video file of a film you own. Films bought from Apple or Amazon are DRM-protected and ffmpeg can't read them. This project doesn't rip discs or remove DRM, and it includes no films or frames.
 
 Setting up takes an evening. Most of that is waiting: a two-hour film takes about an hour to render and about as long to upload.
+
+## What Cloudflare does here
+
+Everything that isn't the screen or your computer runs on Cloudflare, in your own account. Nothing is shared with anyone else's.
+
+| Cloudflare product | What it does here | Cost |
+| --- | --- | --- |
+| Workers | Runs the server in `src/`. The screen asks it for the current frame, and it serves the phone page. | Free plan, or $5/month for an X (see below) |
+| R2 | Stores the frames, 1–2 GB per film. | 10 GB free |
+| A domain | Gives the server its address, such as `vsmp.yourdomain.com`. The domain must be on your Cloudflare account, bought there or moved there. | The price of the domain |
+| Zero Trust Access | Puts a login in front of the phone page, so only you can steer the film. | Free |
+
+An X needs the Workers Paid plan because of how its frames are made. When the device asks for a frame, the server adjusts its contrast and dithers it (imitates the in-between grays with dot patterns). That takes 0.3–0.4 s of CPU, and the free plan allows 10 ms. An OG gets frames that were finished on your computer, so the free plan may be enough for it; that is untested.
+
+You work with Cloudflare through `wrangler`, its command-line tool, which `npm install` puts in this folder. It deploys the server and uploads the frames. The Zero Trust login and one security setting are set in Cloudflare's dashboard.
 
 ## Set it up with a coding agent
 
@@ -116,7 +142,7 @@ python3 -m pip install numpy pillow      # for a TRMNL OG, add: numba
 ingest/vsmp-add --start 45 --end 7080 ~/Movies/Some\ Film.mkv "Some Film"
 ```
 
-`--start` and `--end` are positions in the video file, in seconds. This example skips 45 seconds of studio logos and stops at 1:58:00, before the end credits. Both are optional.
+`--start` and `--end` are positions in the video file, in seconds. This example skips 45 seconds of studio logos and stops at 1:58:00, before the end credits. Both are optional. To find them for your film, see [Find the start and the end](#find-the-start-and-the-end).
 
 The command renders one frame for every second of film and uploads them. If it stops, run it again with the same arguments and it carries on where it left off. The film shows up in the phone page's film list when the upload finishes.
 
@@ -162,7 +188,43 @@ If the screen stays on the idle picture or shows an error after you choose a fil
 
 ## More about adding films
 
+### What goes in
+
+Any video file `ffmpeg` can read: MKV, MP4, MOV and the rest, at any resolution, in standard or high dynamic range. It must be free of DRM. One file is one film.
+
+### What comes out
+
+One picture for every second of film, numbered from 0, in the size and format the screen needs:
+
+| | TRMNL X | TRMNL OG |
+| --- | --- | --- |
+| Size | 1872×1404 | 800×480 |
+| Stored as | Grayscale JPEG; the server dithers it to 16 grays when the device asks | PNG, already dithered to 4 grays |
+| Limit per frame | 750,000 bytes | 90,000 bytes |
+
+You never make these by hand. `ingest/vsmp-add` does all of it and uploads the result.
+
+### Find the start and the end
+
+```sh
+ingest/vsmp-sheet ~/Movies/Some\ Film.mkv
+```
+
+This writes two contact sheets to `.vsmp-work/sheets/`: the first 3 minutes of the file and the last 20. Each small picture is labelled with its position in seconds. Find the first picture after the studio logos and the last picture before the credits. To look closer, a frame every second:
+
+```sh
+ingest/vsmp-sheet ~/Movies/Some\ Film.mkv --from 40 --to 70
+```
+
+The number on the first real picture is your `--start`. The number just after the last real picture is your `--end`.
+
+A coding agent can do this for you. The repo includes a skill, `.claude/skills/add-film/`, that Claude Code picks up by itself: ask it to "add this film" and give it the file. It reads the contact sheets, proposes the two times, test-renders ten seconds, and then runs the full job.
+
+### How a frame is chosen
+
 For every second of film, `ingest/vsmp-add` reads all the frames, drops blank ones (fades and cuts to black), and keeps the sharpest, so motion-blurred frames mostly stay off the screen. A blank second shows the picture before it. Each frame is saved in grayscale at the panel's size, with black bars above and below a widescreen picture, and kept under the size the device accepts. DVD sources are stretched to the right shape, and HDR sources are converted to standard range.
+
+### Options
 
 - Size: a two-hour film is about 7,200 frames, which is 1–2 GB. R2 stores 10 GB free.
 - `--no-upload` stops after rendering. The frames are under `.vsmp-work/r2/films/<id>/`.
@@ -256,6 +318,11 @@ Locally, `wrangler dev` rewrites the request's host to the configured hostname, 
 - On an X, a very grainy frame can come out larger than the device accepts. The server then sends the stored JPEG and the device dithers it.
 - The HDR conversion and `--png` have had less use than the default path.
 - On battery, waking every minute drains an X in weeks. Keep it on its dock.
+
+## Prior art
+
+- Bryan Boyer's [Very Slow Movie Player](https://bryan.medium.com/very-slow-movie-player-499f76c48b62) (2018) is where this comes from: a Raspberry Pi and an e-paper panel showing a film at 24 frames an hour instead of 24 a second, so that it becomes something you live alongside. The name and the idea are his.
+- TRMNL's open-source [firmware](https://github.com/usetrmnl/trmnl-firmware) and its [documentation for running your own server](https://docs.trmnl.com/go/diy/byod-s) are what the server here is written against. The request and reply formats, the image formats and the size limits all come from reading them.
 
 ## Licence
 

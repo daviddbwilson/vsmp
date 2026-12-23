@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Make contact sheets of a film, to find where the studio logos end and where the end credits begin.
+
+    ingest/vsmp-sheet FILM                      the first 3 minutes and the last 20 minutes
+    ingest/vsmp-sheet FILM --from 40 --to 70    one sheet of that stretch, a frame every second
+
+Each tile is labelled with its position in the video file, in seconds and as h:mm:ss. Those seconds are
+what ingest/vsmp-add takes as --start and --end. Sheets are written to .vsmp-work/sheets/ (or --out DIR).
+It also prints what ingest will make of the file: length, size, pixel shape and whether it is HDR.
+Needs ffmpeg, ffprobe and python3 with pillow.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+from PIL import Image, ImageDraw, ImageFont
+
+TILE_W = 320
+COLUMNS = 6
+
+
+def probe(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height,sample_aspect_ratio,color_transfer:format=duration", "-of", "json", "--", path],
+        capture_output=True)
+    if out.returncode != 0:
+        sys.exit(f"vsmp-sheet: ffprobe can't read {path}. A DRM-protected file (Apple, Amazon) can't be used.\n"
+                 + out.stderr.decode(errors="replace").strip())
+    j = json.loads(out.stdout)
+    s = j["streams"][0]
+    num, _, den = s.get("sample_aspect_ratio", "1:1").partition(":")
+    sar = int(num) / int(den) if num.isdigit() and den.isdigit() and int(num) > 0 and int(den) > 0 else 1.0
+    return s["width"], s["height"], sar, s.get("color_transfer", "unknown"), float(j["format"]["duration"])
+
+
+def hms(t):
+    t = int(t)
+    return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}"
+
+
+def font():
+    try:
+        return ImageFont.load_default(size=15)
+    except TypeError:  # older Pillow has one fixed size
+        return ImageFont.load_default()
+
+
+def sheet(path, start, end, every, tile_h, out):
+    """One frame every `every` seconds from `start` to `end`, tiled left to right, top to bottom."""
+    size = TILE_W * tile_h * 3
+    times, tiles = [], []
+    t = start
+    while t < end:  # one seek per tile: quick, and the label is the position actually shown
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", path, "-frames:v", "1",
+             "-vf", f"scale={TILE_W}:{tile_h}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+            capture_output=True).stdout
+        if len(raw) >= size:
+            times.append(t)
+            tiles.append(raw[:size])
+        t += every
+    n = len(tiles)
+    if n == 0:
+        sys.exit(f"vsmp-sheet: no frames between {start:.0f}s and {end:.0f}s")
+    rows = (n + COLUMNS - 1) // COLUMNS
+    page = Image.new("RGB", (COLUMNS * TILE_W, rows * tile_h), "black")
+    draw = ImageDraw.Draw(page)
+    f = font()
+    for k in range(n):
+        tile = Image.frombytes("RGB", (TILE_W, tile_h), tiles[k])
+        x, y = (k % COLUMNS) * TILE_W, (k // COLUMNS) * tile_h
+        page.paste(tile, (x, y))
+        t = times[k]
+        label = f"{t:.0f}s  {hms(t)}"
+        box = draw.textbbox((x + 4, y + 3), label, font=f)
+        draw.rectangle((box[0] - 3, box[1] - 2, box[2] + 3, box[3] + 2), fill="black")
+        draw.text((x + 4, y + 3), label, fill="yellow", font=f)
+    page.save(out, quality=85)
+    print(f"  {out}  ({n} frames, {times[0]:.0f}s to {times[-1]:.0f}s, one every {every:g}s)")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("film")
+    ap.add_argument("--from", dest="start", type=float, help="start of a single sheet, in seconds")
+    ap.add_argument("--to", dest="end", type=float, help="end of a single sheet, in seconds")
+    ap.add_argument("--every", type=float, help="seconds between frames (default 1 for --from/--to)")
+    ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".vsmp-work", "sheets"))
+    a = ap.parse_args()
+
+    w, h, sar, transfer, duration = probe(a.film)
+    hdr = transfer in ("smpte2084", "arib-std-b67")
+    shown_w = round(w * sar)
+    print(f"{os.path.basename(a.film)}: {hms(duration)} ({duration:.0f}s), {w}x{h}"
+          + (f", shown as {shown_w}x{h}" if abs(sar - 1) > 0.01 else "")
+          + (", HDR (will be converted to standard range)" if hdr else ""))
+    tile_h = max(2, round(TILE_W * h / (w * sar) / 2) * 2)
+    out = os.path.abspath(a.out)
+    os.makedirs(out, exist_ok=True)
+    name = os.path.splitext(os.path.basename(a.film))[0][:40].replace(" ", "-")
+
+    if a.start is not None or a.end is not None:
+        start = max(0.0, a.start or 0.0)
+        end = min(duration, a.end if a.end is not None else start + 60)
+        if end <= start:
+            sys.exit("vsmp-sheet: --to must be later than --from")
+        sheet(a.film, start, end, a.every or 1, tile_h, os.path.join(out, f"{name}-{start:.0f}-{end:.0f}.jpg"))
+    else:
+        sheet(a.film, 0, min(duration, 180), a.every or 5, tile_h, os.path.join(out, f"{name}-start.jpg"))
+        sheet(a.film, max(0, duration - 1200), duration, a.every or 20, tile_h, os.path.join(out, f"{name}-end.jpg"))
+    print("The number on a tile is what --start or --end takes. Use --from and --to to look closer.")
+
+
+if __name__ == "__main__":
+    main()

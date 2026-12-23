@@ -1,6 +1,7 @@
 # Instructions for coding agents
 
-This repo is a Very Slow Movie Player for the TRMNL X and TRMNL OG: a Cloudflare Worker (`src/`), one R2 bucket, and an
+This repo is a Very Slow Movie Player for the [TRMNL X](https://trmnl.com/x) and [TRMNL OG](https://trmnl.com/og), two
+e-ink screens that fetch an image from a server on a timer. It is a Cloudflare Worker (`src/`), one R2 bucket, and an
 ingest command (`ingest/vsmp-add`). `README.md` explains each part in full. This file is the procedure for
 setting it up for someone on their own Cloudflare account, and the rules for working in the repo.
 
@@ -108,6 +109,10 @@ more than 10 minutes ago, or already used). Have the person tap **Pair a device*
 server URL on the device. You never need the MAC yourself.
 
 ### 7. The film
+
+Follow `.claude/skills/add-film/SKILL.md`. Claude Code loads it as a skill; any other agent should read the file. In
+short: run `ingest/vsmp-sheet "<path to file>"`, look at the two contact sheets it writes to find the second where
+the logos end and the second where the credits begin, tell the person what you chose, then:
 
 ```sh
 ingest/vsmp-add --start <seconds> --end <seconds> "<path to file>" "<Title>"
