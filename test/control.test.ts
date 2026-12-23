@@ -75,6 +75,7 @@ describe("parseAction", () => {
   it("rejects non-string times and empty days", () => {
     // ["09:00"] passes HHMM.test via string coercion, so the type check matters
     expect(typeof parseAction({ action: "schedule", days: [2], start: ["09:00"], end: "18:00" })).toBe("string");
-    expect(typeof parseAction({ action: "schedule", days: [], start: "09:00", end: "18:00" })).toBe("string");
+    expect(parseAction({ action: "schedule", days: [], start: "09:00", end: "18:00" })).toEqual({ action: "schedule", days: [], start: "09:00", end: "18:00" });
+    expect(typeof parseAction({ action: "schedule", start: "09:00", end: "18:00" })).toBe("string");
   });
 });

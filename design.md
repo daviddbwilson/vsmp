@@ -6,7 +6,7 @@ Start from these decisions before changing it.
 ## Decisions
 
 - **Monochrome and plain.** No colour apart from the error text, no decoration. The film frame is the only picture.
-- **Daily controls first.** The frame, Pause, the skip row and the film list are what gets used; they are at the
+- **Daily controls first.** The frame, the skip row and the film list are what gets used; they are at the
   top and always visible.
 - **Set-once controls under a collapsed Settings.** Speed, days and hours, dithering, Clear ghosting and
   Pair a device.
@@ -17,7 +17,7 @@ Start from these decisions before changing it.
   the frame changes, not a rate.
 - **Every action confirms with a line of text** under the status, saying when it will reach the screen.
 - **Dark mode follows the system.**
-- Pause is a full-width button of its own. Skipping is a separate row beneath it, with back-to-start at its left.
+- There is no Pause button. The skip row sits under the status lines, with back-to-start at its left. To stop the film, untick every day in Settings; the schedule may have no days.
 - A film that has not started shows a frame from one minute in as its thumbnail, not its first frame.
 
 ## David's reactions
@@ -36,4 +36,4 @@ His stated feedback on the first mock, 20 Dec 2026:
 - Liked dark mode.
 - Skip row (20 Dec 2026): the gap that split back from forward looked ugly; the five buttons are evenly spaced.
 - Pause button (20 Dec 2026): a filled Pause read as a status ("this is paused"). Filled means selected or on; actions are outlined. Pause/Play is outlined, with a heavier border as the main control.
-- Pause removed (20 Dec 2026): "this doesn't need it". The page has no Pause. A Resume button appears only if the film is already paused, so that state is never a dead end. To stop the film for a while, untick the days in Settings.
+- Pause removed (20 Dec 2026): "this doesn't need it". The page has no Pause. A Resume button appears only if the film is already paused, so that state is never a dead end. To stop the film for a while, untick every day in Settings (a schedule with no days is allowed).

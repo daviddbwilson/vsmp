@@ -3,6 +3,7 @@
 #
 #   ingest/vsmp-add [--panel x|og] [--start SECONDS] [--end SECONDS] [--png] [--no-upload] VIDEO "Title"
 #   ingest/vsmp-add --upload-only "Title"      upload a film that is already rendered in the work folder
+#   --fresh forgets any earlier render and upload of this title and starts over.
 #
 # 1. Frames: ingest/vsmp-frames.py picks the sharpest frame of every film second and writes it letterboxed at
 #    the panel's size under .vsmp-work/r2/films/<id>/. --panel is x (TRMNL X, 1872x1404) or og (TRMNL OG,
@@ -23,7 +24,7 @@ set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 die() { echo "vsmp-add: $*" >&2; exit 1; }
-usage() { die "usage: vsmp-add [--panel x|og] [--start SECONDS] [--end SECONDS] [--png] [--no-upload] VIDEO \"Title\""; }
+usage() { die "usage: vsmp-add [--panel x|og] [--start SECONDS] [--end SECONDS] [--png] [--fresh] [--no-upload] VIDEO \"Title\""; }
 
 # Keep the Mac awake for the whole run.
 if [ -z "${VSMP_AWAKE:-}" ] && command -v caffeinate >/dev/null; then
@@ -35,10 +36,13 @@ upload=yes
 panel=""
 png=no
 render=yes
+fresh=no
+start=0
 PY=${VSMP_PYTHON:-python3}
 while [ $# -gt 0 ]; do
   case "$1" in
-    --start | --end) [ $# -ge 2 ] || usage; frames_args+=("$1" "$2"); shift 2 ;;
+    --start | --end) [ $# -ge 2 ] || usage; frames_args+=("$1" "$2"); [ "$1" = --start ] && start=$2; shift 2 ;;
+    --fresh) fresh=yes; shift ;;
     --panel) [ $# -ge 2 ] || usage; panel=$2; shift 2 ;;
     --png) frames_args+=(--png); png=yes; shift ;;
     --no-upload) upload=no; shift ;;
@@ -97,7 +101,19 @@ r2="$work/r2"
 dir="$r2/films/$id"
 mkdir -p "$r2"
 
+# Finished seconds and uploaded files are skipped on a re-run, which is only right while the film is the same.
+# A different source file, --start, panel or --png means the old frames are wrong, so start the film over.
 if [ "$render" = yes ]; then
+  sig="$(cd "$(dirname "$src")" && pwd)/$(basename "$src")|$(ls -ln "$src" | awk '{print $5}')|$start|$panel|$png"
+  [ -f "$work/render-$id.sig" ] && [ "$(cat "$work/render-$id.sig")" != "$sig" ] && fresh=yes
+fi
+if [ "$fresh" = yes ]; then
+  echo "Starting \"$title\" over: discarding its earlier render and upload record."
+  rm -rf "$dir"
+  rm -f "$work/uploaded-$id.txt" "$work/render-$id.sig"
+fi
+if [ "$render" = yes ]; then
+  echo "$sig" >"$work/render-$id.sig"
   echo "Rendering frames for \"$title\" (film id $id, panel $panel) into $dir"
   "$PY" "$repo/ingest/vsmp-frames.py" "$src" "$title" --out "$r2" ${frames_args[@]+"${frames_args[@]}"} || die "rendering failed; run the same command again to carry on"
   [ -f "$dir/meta.json" ] || die "rendering did not finish; run the same command again to carry on"

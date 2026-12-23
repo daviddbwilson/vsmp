@@ -41,8 +41,9 @@ export function parseAction(b: any): Action | string {
       return b.dither === "s" || b.dither === "d" ? { action: "dither", dither: b.dither } : "dither is s or d";
     case "schedule": {
       const days = Array.isArray(b.days) ? [...new Set<number>(b.days)].sort((x, y) => x - y) : [];
-      if (days.length === 0 || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) {
-        return "days are one or more integers 0–6";
+      // No days at all is allowed: it is how the film is stopped for a while.
+      if (!Array.isArray(b.days) || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) {
+        return "days are integers 0–6";
       }
       const { start, end } = b;
       if (typeof start !== "string" || typeof end !== "string" || !HHMM.test(start) || !HHMM.test(end) || start >= end) {

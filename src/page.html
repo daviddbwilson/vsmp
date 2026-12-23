@@ -198,9 +198,9 @@ function draw() {
   if ($("preview").dataset.key !== key) { $("preview").dataset.key = key; $("preview").src = "/preview?k=" + encodeURIComponent(key); }
   $("title").textContent = title || "No film chosen";
   $("progress").style.transform = `scaleX(${duration ? position / duration : 0})`;
-  const status = state.paused ? "Paused" : inWindow ? "Playing" : "Holding until the next scheduled day";
+  const status = state.paused ? "Paused" : inWindow ? "Playing" : state.schedule.days.length ? "Holding until the next scheduled day" : "Stopped: no days are ticked";
   $("where").textContent = title ? `${hms(position)} of ${hms(duration)} · ${status}` : "Pick a film below.";
-  $("finish").textContent = !title ? "" : position >= duration ? "Finished." : state.paused ? "" :
+  $("finish").textContent = !title ? "" : position >= duration ? "Finished." : state.paused || !state.schedule.days.length ? "" :
     finishAt ? `Finishes ${finishText(finishAt, state.schedule.tz)}` : `${daysLeft.toFixed(1)} playing days left`;
   // There is no Pause on this page. If the film is ever paused some other way, this is the way out.
   $("play").style.display = state.paused ? "" : "none";
